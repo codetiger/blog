@@ -1,0 +1,47 @@
+---
+// Giscus-backed comments (GitHub Discussions). Threads are keyed by the post's
+// stable frontmatter `slug` via mapping="specific", so a comment thread survives
+// URL/title changes and stays portable. `is:inline` is required: it stops Astro
+// from bundling/hoisting the script, which would strip the data-* attributes
+// Giscus reads off its own <script> tag at load time.
+import { SITE } from '../lib/site';
+
+interface Props { slug: string; }
+const { slug } = Astro.props;
+const g = SITE.giscus;
+---
+
+<section class="comments" aria-label="Comments">
+  <h2>Comments</h2>
+  <script
+    src="https://giscus.app/client.js"
+    data-repo={g.repo}
+    data-repo-id={g.repoId}
+    data-category={g.category}
+    data-category-id={g.categoryId}
+    data-mapping="specific"
+    data-term={slug}
+    data-strict="1"
+    data-reactions-enabled="1"
+    data-emit-metadata="0"
+    data-input-position="top"
+    data-theme={g.theme}
+    data-lang="en"
+    data-loading="lazy"
+    crossorigin="anonymous"
+    is:inline
+    async
+  ></script>
+</section>
+
+<style>
+  .comments {
+    margin-top: 3rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+  }
+  .comments h2 {
+    font-size: 1.15rem;
+    margin: 0 0 1.25rem;
+  }
+</style>

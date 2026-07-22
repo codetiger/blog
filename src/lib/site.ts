@@ -20,4 +20,14 @@ export const SITE = {
       { label: '@codetiger on Twitter', href: 'https://twitter.com/codetiger' },
     ],
   },
+  // Giscus (GitHub Discussions) comments. IDs come from giscus.app for the
+  // public codetiger/blog repo. `theme` is a Giscus preset name (the site is
+  // dark-only); swap for a custom HTTPS theme URL later for a palette match.
+  giscus: {
+    repo: 'codetiger/blog',
+    repoId: 'R_kgDOGcUTFA',
+    category: 'Comments',
+    categoryId: 'DIC_kwDOGcUTFM4DBs4n',
+    theme: 'dark',
+  },
 } as const;
