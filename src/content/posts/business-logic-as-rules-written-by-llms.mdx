@@ -1,23 +1,37 @@
 ---
-title: "Business Logic as Rules: Written by LLMs, Run at Native Speed"
+title: "Datalogic: Change Your Business Logic Without Shipping Code"
 date: 2026-06-12T10:00:00.000Z
 slug: "business-logic-as-rules-written-by-llms"
-excerpt: "Store business logic as JSONLogic rules instead of code. An LLM writes each rule once, you review it as a flow diagram, and datalogic-rs runs it in single-digit nanoseconds in Rust, with bindings for seven other runtimes."
+excerpt: "AI can write a code change quickly, but you still open a pull request, wait for review, and ship a release. datalogic-rs, which I wrote and maintain, keeps business logic as JSON rules instead, so an LLM writes the rule and your service picks it up without a deploy."
 tags: ["Rust", "JSONLogic", "AI", "LLM", "Programming", "Open Source"]
 featureImage: "/blog/assets/images/2026/06/datalogic-visual-debugger.png"
 draft: false
 ---
 import LogicPlayground from '../../components/LogicPlayground.astro';
 
-Most microservices you've shipped carry a constant that shouldn't be there: an `18`, a `0.85`, a `"Welcome, ${name}"`. One is the minimum age, one is the fraud score that sends an order to manual review, and one is a line of greeting copy. Someone on the business side made each of those decisions, and an engineer hardcoded it into an `if` statement. Each time product changes the number, you open a pull request, wait for review, deploy, and book a slot in next week's release.
+Most microservices you've shipped carry a logic or constant that shouldn't be there in the code: an `18`, a `0.85`, a `"Welcome, ${name}"`. One is the minimum age, one is the fraud score that sends an order to manual review, and one is a line of greeting copy. Someone on the business side made each of those decisions, and an engineer hardcoded it into an `if` statement. Each time product changes the number, or the condition around it, you open a pull request, wait for review, deploy, and book a slot in next week's release.
 
-Logic like this belongs in **data**, something you can store in a database, change through an API, version, audit, and ship without a redeploy. Most teams I've worked with moved those constants into a database and cached them. A few years later they had hundreds of key-value pairs in a datastore that loads on boot.
+Most teams I've worked with saw this coming and moved those constants into a database, cached for speed. A few years later they had hundreds of key-value pairs in a datastore that loads on boot, and every `if` statement that read them still lived in code. The numbers could change without a deploy. The decisions couldn't.
 
-The constants are the easy part. Product teams change the logic around them too. In e-commerce, I can guarantee a decent product team will rework the pricing logic several times a quarter, before a seasonal sale or ahead of a new campaign. Engineering says the release can go out in a couple of weeks. Product says D-day is in three days and they needed it yesterday. I've been the engineering manager quoting two weeks and the product manager arguing back, and both of them had a point.
+The constants are the easy part. Product teams change the shape of the logic too: they add a condition, carve out an exception, or split one threshold into tiers. In e-commerce, I can guarantee a decent product team will rework the pricing logic several times a quarter, before a seasonal sale or ahead of a new campaign. Engineering says the release can go out in a couple of weeks. Product says D-day is in three days and they needed it yesterday. I've been the engineering manager quoting two weeks and the product manager arguing back, and both of them had a point.
 
-Shipping faster shrinks the wait, but you still open the pull request. Move the logic itself into data, next to its constants. [JSONLogic](https://jsonlogic.com) lets you do that by writing rules as JSON. `{">=": [{"var": "age"}, 18]}` is a value you can store and diff like any other row in your database.
+Shipping faster shrinks the wait, but you still open the pull request. Store the whole decision as **data**: the comparisons, the `and`s and `or`s, and the numbers inside them. [JSONLogic](https://jsonlogic.com) lets you do that by writing rules as JSON.
 
-Rule engines date back to the 1980s, and the classic ones are heavyweight, with their own rule languages, tooling, and servers. I mean something smaller: an engine you embed in your service and call inline. That idea has worked for years without much attention. Large language models (LLMs) give it a new author, because a model writes constrained, well-formed JSON better than almost anything else. Tell a model *"customers in California over 18 who've spent more than $500 get free shipping,"* and it hands you back a rule you can test and trace. Ask for Python instead and you'd have to read and sandbox it before you trusted it. The model writes the rule once, and the engine runs it on every request after that.
+Say free shipping starts at \$100. A config table handles that with one key. Then product wants members to get free shipping from \$50. A config table can't express that without a new key and a code change to read it. Stored as a rule, the change is a new value in the same row:
+
+```json
+{ "or": [
+  { ">=": [{ "var": "cart.total" }, 100] },
+  { "and": [
+    { "var": "customer.member" },
+    { ">=": [{ "var": "cart.total" }, 50] }
+  ]}
+]}
+```
+
+Your service evaluates whatever rule the row holds. When product adds a holiday exception next month, you update the row again and nothing redeploys. You can store, version, audit, and diff that rule like any other row in your database.
+
+Rule engines date back to the 1980s, and the classic ones are heavyweight, with their own rule languages, tooling, and servers. I mean something smaller: an engine you embed in your service and call inline. That idea has worked for years without much attention. Large language models (LLMs) give it a new author, because a model writes constrained, well-formed JSON better than almost anything else. Tell a model *"customers in California over 18 who've spent more than \$500 get free shipping,"* and it hands you back a rule you can test and trace. Ask for Python instead and you'd have to read and sandbox it before you trusted it. The model writes the rule once, and the engine runs it on every request after that.
 
 In most shops, discount logic lives in several services at once. To change it, you coordinate multiple teams across a few release cycles, depending on how the services depend on each other. With JSONLogic, each service loads the same rule from the same place, and you change it once.
 
@@ -64,7 +78,7 @@ datalogic-rs follows the JSONLogic spec, and its operators behave the way the re
 
 Once your logic lives in data, you'll point the same engine at three jobs that look unrelated at first.
 
-**Decisioning.** Most people start here. Does this order qualify for the discount? Should you hold this transaction for review? Each is a yes-or-no question, and the thresholds behind them change month to month. Put the rule in a database and your fraud team can tighten a threshold on a Tuesday afternoon without filing a ticket with engineering. Access control, feature flags, eligibility, and validation share that shape: a rule reads some data and returns true or false.
+**Decisioning.** Most people start here. Does this order qualify for the discount? Should you hold this transaction for review? Each is a yes-or-no question, and the conditions behind them change month to month. Put the rule in a database and your fraud team can add a refund-rate check on a Tuesday afternoon without filing a ticket with engineering. Access control, feature flags, eligibility, and validation share that shape: a rule reads some data and returns true or false.
 
 ```json
 { "and": [
@@ -105,7 +119,7 @@ Keep the model away from the code that runs in production. Let it write the rule
 
 Take the free-shipping sentence from the start of this post and give it to a model:
 
-> *customers in California over 18 who've spent more than $500 get free shipping*
+> *customers in California over 18 who've spent more than \$500 get free shipping*
 
 The model returns:
 
@@ -141,7 +155,7 @@ That leaves trust, and on trust a rule beats a block of code in three ways.
 
 **Models write JSON well.** The major model APIs ship a structured-output mode, whether JSON mode, tool calls, or constrained decoding, and providers have spent the last couple of years training models to emit well-formed JSON against a schema. JSONLogic is JSON with a small, fixed vocabulary. You ask the model to fill in a shape from a couple dozen building blocks, then validate the result against a schema before you run it. A Turing-complete language gives the model far more places to go wrong.
 
-**You can see it.** The datalogic-rs web UI draws a rule as a flow diagram, with a node for each operator and a branch for each argument. A reviewer follows the branches by eye instead of squinting at nested brackets in a diff. Give the UI sample data and it lights up the path the evaluation took, with the value at each node, so you can trace a "declined" decision through the comparisons that produced it. In fintech or insurance, an auditor will ask why you declined a customer, and the trace answers that question. You can also ask the model to turn the rule back into a sentence, such as "California customers over 18 who have spent more than $500," for readers who'd rather skip the JSON.
+**You can see it.** The datalogic-rs web UI draws a rule as a flow diagram, with a node for each operator and a branch for each argument. A reviewer follows the branches by eye instead of squinting at nested brackets in a diff. Give the UI sample data and it lights up the path the evaluation took, with the value at each node, so you can trace a "declined" decision through the comparisons that produced it. In fintech or insurance, an auditor will ask why you declined a customer, and the trace answers that question. You can also ask the model to turn the rule back into a sentence, such as "California customers over 18 who have spent more than \$500," for readers who'd rather skip the JSON.
 
 If you build agents, the case gets stronger. An agent that wants to adjust a pricing rule needs a representation it can read and rewrite, with a human approving the diff before it ships. Arbitrary code makes a poor fit for that loop, and a small sandboxed rule makes a good one. JSONLogic has treated rules as data from the start, and models writing those rules give you a concrete reason to use it.
 
@@ -217,7 +231,7 @@ The engine produces the trace, and each binding exposes it, so you can pull the 
 
 ## Where this leaves us
 
-Go back to the `18` or the `0.85` buried in an `if` statement, the constant you redeployed each time product changed its mind. You can now move that decision out of your code and change it at runtime.
+Go back to the `18` or the `0.85` from the start of this post. The number was never the hard part. The `if` statement around it was, because only an engineer could change it and only a deploy could ship it. Store the whole decision as a rule, and you can change it at runtime.
 
 A model writes the rule from a sentence. You review it as a diagram and step through it on real data, then store it, version it, and change it without shipping code. The rule you approved runs in each runtime your stack uses, and it stays out of your latency budget.
 
@@ -225,4 +239,4 @@ Keep the LLM out of your request path, where it would answer the same question a
 
 To try it, ask a model for a rule in plain English, paste it into the [playground](https://goplasmatic.github.io/datalogic-rs/playground/), and watch it run. To add datalogic-rs to your stack, run `cargo add datalogic-rs`, `npm i @goplasmatic/datalogic-node`, or `pip install datalogic-py`. Go, Java, .NET, and PHP have packages too.
 
-The next time product wants to change the minimum age, they edit a rule and you skip the release.
+The next time product wants members to get free shipping at \$50 while everyone else waits until \$100, they edit a rule and you skip the release.
