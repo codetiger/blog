@@ -1,11 +1,11 @@
 ---
-import { render } from 'astro:content';
+import { getCollection, render } from 'astro:content';
 import PostLayout from '../layouts/PostLayout.astro';
 import { getSortedPosts } from '../lib/posts';
 
 export async function getStaticPaths() {
   const posts = await getSortedPosts();
-  return posts.map((post, i) => ({
+  const paths = posts.map((post, i) => ({
     params: { slug: post.data.slug },
     props: {
       post,
@@ -13,6 +13,15 @@ export async function getStaticPaths() {
       olderPost: i < posts.length - 1 ? { slug: posts[i + 1].data.slug, title: posts[i + 1].data.title } : null,
     },
   }));
+  // Drafts get a page under `npm run dev` only, so one can be previewed while it
+  // is written. They stay out of every list, and `npm run build` never emits them.
+  if (import.meta.env.DEV) {
+    const drafts = await getCollection('posts', ({ data }) => data.draft);
+    for (const post of drafts) {
+      paths.push({ params: { slug: post.data.slug }, props: { post, newerPost: null, olderPost: null } });
+    }
+  }
+  return paths;
 }
 
 const { post, newerPost, olderPost } = Astro.props;

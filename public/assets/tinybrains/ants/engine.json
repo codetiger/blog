@@ -1,0 +1,4 @@
+{
+  "engine_digest": "sha256:819166e7918117a1cbbd67dc042e7368a076a2dd45cea5122683983912d591e1",
+  "note": "The component this viewer re-simulates with. A replay naming a different engine_digest is a replay this viewer cannot faithfully show."
+}

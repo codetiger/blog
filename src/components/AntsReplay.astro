@@ -1,0 +1,278 @@
+---
+// AntsReplay — embeds the real TinyBrains Ants replay viewer inline in a post.
+//
+// The viewer is the same bundle tinybrains.dev and the competitor book load: it
+// re-simulates a match from its recorded actions through the game's own wasm
+// component (`replay-decode`), so what the reader sees is exactly what the
+// referee played. The blog stays zero-framework; the client script lazy-imports
+// the vendored ES module from public/assets/tinybrains/ants/ when a widget
+// nears the viewport, much like LogicPlayground.astro does for datalogic.
+//
+// The bundle and the replay must come from the same engine: a replay names its
+// `engine_digest`, and a viewer from another engine draws a plausible match that
+// never happened. Both are pinned to the ants release engine-819166e79181
+// (public/assets/tinybrains/ants/engine.json names its digest). To update: run
+//   gh release download <tag> --repo Tiny-Brains/ants --pattern ants-artifacts.tar.gz
+// unpack it, and copy viz/{viz,shell,render,engine,map,graph}.js, viz/engine.json
+// and viz/engine/tb-ants.{js,core.wasm} into public/assets/tinybrains/ants/.
+// A ladder replay is `replay_url` from https://tinybrains.dev/v1/matches/<id>
+// (a presigned URL, so save the file into public/assets/tinybrains/replays/).
+//
+//   replay      file name under public/assets/tinybrains/replays/
+//   labels      [{ seat, name, by }] — the replay names seats by model id only
+//   tier        "stage" (seat cards, zoom, territory, speed) or "player" (lighter)
+//   graph       draw the ants/hills/score graph under the board, synced to it
+//   turn, from, to, autoplay, speed, explored, zoom, centre — the viewer's own
+//               options (see the ants viz README); from/to narrow the timeline
+//               without renumbering turns, so prose can cite "turn 412"
+//   stageHeight the board's height in px; by default it is fitted to the
+//               column's width by the board's shape (at most 480)
+//   matchId     links the caption to the match on tinybrains.dev
+//   fullBleed   break out of the article column (capped width)
+
+interface Label {
+  seat: number;
+  name: string;
+  by?: string;
+}
+
+interface Props {
+  replay: string;
+  labels?: Label[];
+  tier?: 'stage' | 'player';
+  graph?: boolean | 'ants' | 'hills' | 'score';
+  turn?: number;
+  from?: number;
+  to?: number;
+  autoplay?: boolean;
+  speed?: number;
+  explored?: boolean;
+  zoom?: number;
+  centre?: [number, number];
+  stageHeight?: number;
+  matchId?: string;
+  fullBleed?: boolean;
+  caption?: string;
+}
+
+const {
+  replay,
+  labels,
+  tier = 'stage',
+  graph = false,
+  turn,
+  from,
+  to,
+  autoplay,
+  speed,
+  explored,
+  zoom,
+  centre,
+  stageHeight,
+  matchId,
+  fullBleed = false,
+  caption,
+} = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const replayUrl = `${base}/assets/tinybrains/replays/${replay}`;
+const matchUrl = matchId ? `https://tinybrains.dev/matches/${matchId}` : undefined;
+
+// Only the options that were given, so the viewer's own defaults hold otherwise.
+const opts = Object.fromEntries(
+  Object.entries({ tier, labels, turn, from, to, autoplay, speed, explored, zoom, centre, stageHeight })
+    .filter(([, v]) => v !== undefined)
+);
+const graphKind = graph === true ? 'ants' : graph || '';
+---
+
+<figure class:list={['ants-fig', { 'full-bleed': fullBleed }]}>
+  <div class="ants-stage">
+    <div class="ants-widget" data-replay={replayUrl} data-opts={JSON.stringify(opts)} data-graph={graphKind}>
+      <div class="ants-skeleton">
+        <span class="ants-skeleton-spinner" aria-hidden="true"></span>
+        <span>Loading the match replay…</span>
+        {matchUrl && (
+          <a href={matchUrl} target="_blank" rel="noopener">or watch it on tinybrains.dev ↗</a>
+        )}
+      </div>
+    </div>
+  </div>
+  {(caption || matchUrl) && (
+    <figcaption>
+      {caption}
+      {matchUrl && (
+        <>
+          {caption && ' '}
+          <a href={matchUrl} target="_blank" rel="noopener">View this match on TinyBrains ↗</a>
+        </>
+      )}
+    </figcaption>
+  )}
+</figure>
+
+<script>
+  const ASSETS = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/assets/tinybrains`;
+  let viewerPromise: Promise<any> | null = null;
+  const replays = new Map<string, Promise<unknown>>();
+
+  // A runtime-built URL with @vite-ignore: the bundle lives in public/, so Vite
+  // must leave the import alone and let the browser resolve its relative
+  // imports (and the wasm, via import.meta.url) against the public path.
+  function loadViewer(): Promise<any> {
+    viewerPromise ??= import(/* @vite-ignore */ `${ASSETS}/ants/viz.js`);
+    return viewerPromise;
+  }
+
+  // Several widgets may show one match (different moments of it): fetch it once.
+  function loadReplay(url: string): Promise<unknown> {
+    let p = replays.get(url);
+    if (!p) {
+      p = fetch(url).then((r) => {
+        if (!r.ok) throw new Error(`replay ${url}: HTTP ${r.status}`);
+        return r.json();
+      });
+      replays.set(url, p);
+    }
+    return p;
+  }
+
+  async function mount(el: HTMLElement) {
+    if (el.dataset.antsMounted) return;
+    el.dataset.antsMounted = '1';
+    const skeleton = el.querySelector('.ants-skeleton');
+    try {
+      const [viz, envelope] = await Promise.all([loadViewer(), loadReplay(el.dataset.replay!)]);
+      const opts = JSON.parse(el.dataset.opts || '{}');
+      // The viewer's own default board is short for an article column: fit the
+      // board to the column's width by its shape, capped so a tall board still
+      // leaves the prose in view.
+      const map = (envelope as any).map;
+      if (opts.stageHeight === undefined && map?.rows && map?.cols) {
+        opts.stageHeight = Math.round(Math.min(480, (el.clientWidth * map.rows) / map.cols));
+      }
+      el.replaceChildren(); // drop the skeleton
+      const board = document.createElement('div');
+      el.appendChild(board);
+      // The blog is dark-only, whatever the OS asks for.
+      const viewer = await viz.mount(board, envelope, { ...opts, theme: 'dark' });
+      if (el.dataset.graph) {
+        const graph = document.createElement('div');
+        graph.className = 'ants-graph';
+        el.appendChild(graph);
+        await viz.mountGraph(graph, viewer, { kind: el.dataset.graph, theme: 'dark' });
+      }
+    } catch (err) {
+      delete el.dataset.antsMounted;
+      el.closest('.ants-fig')?.classList.add('ants-failed');
+      if (skeleton) {
+        const msg = skeleton.querySelector('span:not(.ants-skeleton-spinner)');
+        if (msg) msg.textContent = 'The replay could not be loaded.';
+        el.replaceChildren(skeleton);
+      }
+      console.error('[AntsReplay]', err);
+    }
+  }
+
+  function boot() {
+    const widgets = Array.from(document.querySelectorAll<HTMLElement>('.ants-widget'));
+    if (!widgets.length) return;
+
+    if (!('IntersectionObserver' in window)) {
+      widgets.forEach(mount);
+      return;
+    }
+
+    // Lazy: the bundle, the wasm and a few hundred KB of replay load only when a
+    // widget nears the viewport.
+    const io = new IntersectionObserver(
+      (entries, obs) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            obs.unobserve(entry.target);
+            mount(entry.target as HTMLElement);
+          }
+        }
+      },
+      { rootMargin: '300px' }
+    );
+    widgets.forEach((w) => io.observe(w));
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+</script>
+
+<style>
+  .ants-fig {
+    margin: 2rem 0;
+    /* The viewer's chrome reads these platform token names (with Cobalt
+       fallbacks); point them at the blog's palette so it sits in the page. The
+       board keeps its own fixed palette. */
+    --ink: var(--heading);
+    --line: var(--border);
+    --surface-raised: var(--surface-2);
+    --accent-ink: var(--bg);
+  }
+  .ants-fig figcaption {
+    display: block;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-top: 0.6rem;
+  }
+  .ants-fig.full-bleed {
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    padding: 0 1.3rem;
+  }
+  .ants-fig.full-bleed .ants-stage {
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  .ants-widget {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--surface);
+    min-height: 320px;
+  }
+  /* Created at mount time, so it carries no scoped-style attribute. */
+  .ants-widget :global(.ants-graph) {
+    border-top: 1px solid var(--border);
+  }
+
+  /* Pre-mount / no-JS / failed fallback. */
+  .ants-skeleton {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    min-height: 320px;
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .ants-skeleton-spinner {
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    animation: ants-spin 0.8s linear infinite;
+  }
+  .ants-failed .ants-skeleton-spinner {
+    display: none;
+  }
+  @keyframes ants-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+</style>

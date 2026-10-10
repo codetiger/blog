@@ -1,0 +1,243 @@
+---
+title: "Fifteen Years Later, I Built the Game Servers"
+date: 2026-10-09T10:00:00.000Z
+slug: "tinybrains-rebuilding-the-ants-arena"
+excerpt: "In 2011 I wrote Python ants until 3 a.m. for Google's AI Challenge. In 2026 I rebuilt the arena for tiny ONNX models: TinyBrains, a ranked ladder that runs on Orion and a Mac mini."
+tags: ["TinyBrains", "AI-Contest", "AI", "Neural Networks", "Rust", "WebAssembly", "Orion"]
+featureImage: "/blog/assets/images/2026/10/tinybrains-hero.jpg"
+draft: false
+---
+import AntsReplay from '../../components/AntsReplay.astro';
+import ArchifyDiagram from '../../components/ArchifyDiagram.astro';
+
+Before I tell you anything, play the match replay below. Six ant colonies fight on a maze, and an ONNX model picks every move for each one. Keep an eye on turn 58. The smallest brain on the board, Stigmergy nano at 12 KB, draws first blood and razes a hill belonging to a model more than 80 times its size.
+
+MicroAnts wins it. That's a 56 KB model, smaller than most of the photos on this blog, and it beat two models 17 times its size. It was also the fastest of the top three, with a slowest move of 22 ms against the biggest model's 202 ms.
+
+TigerAnts is mine. It sneaks into a tie for second on turn 997 by razing FatAss's last hill, one turn after FatAss lost its last ant. I'll take it. I have been thinking about ants on a grid since 2011.
+
+<AntsReplay
+  replay="hive-minds-largewide-maze-6p.json"
+  matchId="2254251c-83c8-4e69-b329-56dbc692b4ca"
+  tier="player"
+  graph
+  labels={[
+    { seat: 0, name: 'FatAss', by: 'Sriram27102003' },
+    { seat: 1, name: 'TigerAnts', by: 'codetiger' },
+    { seat: 2, name: 'brainrot-xl', by: 'eltrollado' },
+    { seat: 3, name: 'MicroAnts', by: 'christopheryang' },
+    { seat: 4, name: 'Stigmergy nano', by: 'WilliamMarch' },
+    { seat: 5, name: 'TinyModel', by: 'vishnusankar' },
+  ]}
+  caption="Six ONNX models, from 12 KB to 1 MB, play 1,000 turns on a maze, and each model picks its own colony's moves."
+/>
+
+## Google AI Challenge, 2011
+
+Back in 2011, I found the Google AI Challenge, an AI programming competition that the University of Waterloo's Computer Science Club ran with Google as its sponsor. The term "AI" meant something different at the time. I found the gamification interesting. Otherwise, I was not a big fan of programming competitions, and the quick coding contests least of all. This one was more visual, and it let you keep tuning your solution for a month. Design-Build-Measure-Improve had always been my interest, and this competition had my full attention. I'm not sure why I chose Python, as my favourite was C back in those days. I put in more than 16 hours a day for three weeks. It changed the way I saw building software systems for good, but it didn't do my health any favours.
+
+### The game
+
+The original idea was to simulate an ant's brain (not literally) and build a program that makes the decisions ants make in real life. The objective is to explore, gather food, defend your territory and raid the opponents. Everyone moves at the same time on a grid that wraps around at the edges, and you see only what your own ants can see. Food grows your colony, and you score by razing enemy hills. You start with a shortest path algorithm that moves your ants towards visible food, a greedy implementation, and then you realise the opponents are raiding your hills, so you balance exploration with defence. Then you don't get enough food to produce more ants. The balance gets harder as the map changes and each opponent plays a different strategy.
+
+There was no way (at least for me) to train a neural network model in those days. If I remember correctly, my personal machine was a 2009 Mac mini with a 2 GHz Intel Core 2 Duo, 1 GB of RAM and an Nvidia GeForce 9400M with 128 MB of VRAM. It could run the operating system and an IDE, with enough left over for a few browser tabs. So we had to hardcode the strategy and the balance in our code.
+
+I built my bot on scent maps. Food and unexplored cells spread a scent across the grid, and each ant walks towards the strongest smell. The trick I was proud of was stopping the scent as soon as it reached the first ant, so one target pulls one ant instead of the whole colony. Then I added the magic numbers. A cell I hadn't seen for 6 turns was worth exploring again, and I chose 6 because 4 + 2 = 6 and 42 is the answer to everything. A simple genetic algorithm could have picked a better number, but as I wrote in my [2011 post-mortem](/blog/google-ai-challenge-ants-2011-post-mortem/), "I didn't have enough time to setup local game servers for that. I'll keep such tasks for next contest." Still, my bot took the #1 spot in India and #127 worldwide.
+
+<figure>
+  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.8rem' }}>
+    <img src="/blog/assets/images/2026/10/scent-map-plain.svg" width="340" height="266" loading="lazy" style={{ width: '100%' }} alt="A plain scent map: scent from two food cells floods the whole grid, and all three ants walk to the nearer food while the far one is ignored." />
+    <img src="/blog/assets/images/2026/10/scent-map-one-ant.svg" width="340" height="266" loading="lazy" style={{ width: '100%' }} alt="The scent stops at the first ant: each food's scent spreads only until it reaches the nearest ant, so each food pulls one ant and the third ant is free to explore." />
+  </div>
+  <figcaption>Cream squares are food, blue dots are ants, dark cells are water, and the amber glow is the scent. Left: scent from each food floods the whole map, and all three ants climb towards the same food. Right: each food's scent stops at the first ant it reaches, so each food pulls one ant.</figcaption>
+</figure>
+
+The whole experience was mind-blowing. We had an IRC channel where developers from around the world shared their ideas in the open, and a few of them hosted TCP servers where our bots played each other all day between the official games. I learnt many techniques and algorithms for keeping the ants' strategy balanced, and I saw people attack the same problem with different techniques. I remember someone talking about training a neural network with reinforcement learning for weeks. Another person submitted a version built on a genetic algorithm, with their model at 200+ generations. The people were as varied as the ideas, and one of them built software for satellite computers. It was fun to have that exposure in 2011, when the internet was a different place.
+
+The competition taught me four things that have helped me for the last 15 years:
+
+1. Complex problems don't always need complex solutions.
+2. The simpler the solution, the easier it is to improve (performance, efficiency and adding features later).
+3. Never shy away from going back to the drawing board and rethinking from the ground up.
+4. Remember, no idea is unique. It's the execution that moves you up the ladder.
+
+Since then, I haven't found another platform where you stay on one problem for weeks and keep tuning the design to make it efficient. In 2026, I decided to build one, and I called it [TinyBrains](https://tinybrains.dev).
+
+## Why I built TinyBrains
+
+I knew from the beginning that maintaining it would be harder than building it. Over the years, I had wanted to rebuild the whole platform and host it myself, but building and maintaining a platform like that takes a huge effort. AI has made the building part easier: it can write the code from a few prompts. I still have to keep the ladder running for strangers at 3 a.m., and designing a system for developers across the world takes work with or without AI. I loved solving that problem for various companies in my career, so I decided to take on the challenge now.
+
+AI wrote most of the code, but every design decision was mine. Between 30 August and 8 October, I pushed 579 commits across seven repositories, and the first season opened just three weeks after my first commit.
+
+I wanted a simple design with less to manage, so I could focus on scaling it. Unlike the University of Waterloo, I have no computing cluster and no Google sponsorship. My target was hundreds of submissions on a system that scales as we grow, for under $50 a month in cloud costs. It's 2026, and for a one-person project, a Kubernetes cluster with a message broker in the middle is a sin. The system is backend heavy: it needs APIs for the frontend, and workflows running 24/7 in the backend to keep the ladder moving.
+
+Unlike the original contest, where developers submitted code in many programming languages, this time you submit a model in ONNX format. We are in the AI era, whether we like it or not. Today an LLM can write a decent rule-based Ants bot in an afternoon. Making a model small and fast is harder, and that's what I wanted entries to compete on.
+
+ONNX also solves the problem of running strangers' code, which every contest platform has. I never run anyone's code, only their graph, and an ONNX graph is just math, with no file access and no network, built from operators on an allowed list.
+
+It takes the language out of the game too. In 2011, I considered porting my slow Python bot to another language at least five times. Here every model runs on the same runtime under the same turn deadline, 1,000 ms by default and 500 ms in the current season, and you can train it in any language you like. A graph can hold hand-built logic, as my own entry does, or learned weights, and the platform doesn't care which. Your model has to fit its weight class and answer within the deadline, and the ladder ranks you on how it plays.
+
+The brains are tiny on purpose. You don't choose a weight class. Admission puts each entry in one by the combined size of the two files you submit, the ONNX model and its manifest.
+
+| Class | Up to |
+|---|---|
+| Nano | 16 KiB |
+| Micro | 128 KiB |
+| Mini | 1 MiB |
+| Small | 8 MiB |
+| Large | 64 MiB |
+
+Everyone plays on one ladder, the Open ladder, and your class rank is your place on it among models of your size. I chose file size over parameter counts or FLOPs because anyone can check a file's size and get the same number.
+
+I had the impression that the art of building simple and performant software was lost. As I learnt model development, I understood that it had moved to a different problem. Today, building a small, performant model is a niche skill, and it was hiding in plain sight. Building and optimising a neural network model is more fun than I thought.
+
+## How TinyBrains works today
+
+TinyBrains runs in three places. The website, the API and every ladder decision live in the GCP box in the middle. Cloudflare R2, on the left, keeps the uploaded models and the replays, and a Mac mini at home plays the matches. The boxes labelled Orion are backend services running on Orion, a declarative services runtime: I describe each service in JSON and SQL, and Orion runs it. More on Orion at the end.
+
+<ArchifyDiagram
+  src="production-runtime.html"
+  title="TinyBrains production runtime, an interactive architecture diagram"
+  width={1577}
+  height={708}
+  caption="TinyBrains in production. The dashed outlines show where each part runs and who can reach it."
+/>
+
+### Caddy and the central service
+
+Requests come in through Caddy, the only thing open to the internet. Caddy serves the website and passes `/v1` to the central backend service running on Orion, which holds the public API and the five clocks that run the ladder. I kept it as one service on one node because each extra service is one more thing to deploy and fix at night. Postgres sits behind it on a private IP, and R2 needs a presigned URL for every read and write.
+
+### Postgres as the match queue
+
+Most of a ladder's work is scheduling. The usual answer is a message broker, and I did consider one, but that's one more piece of infrastructure to pay for and keep running, and I wanted fewer components. I used Postgres as the queue instead, and I can read the whole of it with one SELECT. Each match is a row: the pair clock inserts it, a runner claims it with a lease, and the count clock folds the result into ratings. Each of the five clocks is a handful of SQL statements that runs every 5 to 60 seconds, and Orion makes sure only one copy of each runs, even if I add more nodes later. TrueSkill and pairing live in two small wasm plugins because SQL is poor at that maths.
+
+### Match runners at home
+
+The runners live in Docker on a Mac mini at home. Why not the cloud? I have home servers that have been lying idle, or running well below their capacity, for years, and I wanted the ladder to use as much of that computing power as it could. The runners reach the platform through Caddy like any browser. A runner holds no database password and no bucket secret. It trades a key for a short-lived token, then claims and finishes matches through the gate, whose database role reaches the match columns and nothing else. I can put a runner on a desk anywhere, and a compromised one can at worst play poor moves.
+
+### Admitting a model
+
+Your browser uploads the two files to R2 on one-shot URLs, and the platform itself downloads nothing from the internet. The central service never parses a stranger's model. A separate admitting runner opens the ONNX file, re-hashes both files and probes the graph, then sends a report for the central service to judge. Each runner fetches a model by its hash and checks it again, so the model that plays on the ladder is the one admission passed.
+
+### The game engine
+
+The referee on the ladder and the viewer in this post have to agree on every turn, and so does the CLI on your laptop. I wrote the game in Rust and compiled it to one WebAssembly component with no floating point in its logic. Its SHA-256 is the engine digest, each match records it, and a runner on another digest claims no matches. I hadn't expected the build machine to change the bytes too. The same source built on my Mac and on an arm64 Linux box gives two different digests, and the ladder plays only the CI build. The replay at the top of this post runs that same component in your browser, which means you watched the match the referee played, turn for turn. The site keeps every engine the ladder has used, and each old replay plays on the engine that recorded it.
+
+### Deployment
+
+I kept the operations boring: Docker Compose on one VM with Caddy in front, and Postgres and R2 as managed services. Nothing autoscales, and I deploy each release by hand, which is enough for one person running a ladder in the evenings.
+
+## Entering a model
+
+You start on your laptop, where the `tinybrains` CLI plays matches with the same engine the ladder runs.
+
+```sh
+brew tap tiny-brains/cli https://github.com/Tiny-Brains/cli
+brew install tiny-brains/cli/tinybrains
+git clone https://github.com/Tiny-Brains/ants-starter && cd ants-starter
+tinybrains check model.onnx manifest.json    # what admission will say
+tinybrains matches/self-play.json            # a match through the real engine
+```
+
+The starter is a small trained model that admission accepts unchanged, and its `train.py` retrains it in about an hour. `tinybrains env` lets your Python training loop drive the real engine, so you don't write the rules of the game a second time.
+
+Each turn, your model gets a JSON observation of what your ants can see, plus the water you have found so far. Your manifest turns that JSON into tensors, and the referee reads your moves out of the graph's policy head.
+
+```text
+observation (JSON)    {"size": [64, 96], "mine": [[12, 30], …], …}
+      ▼  adapter      your JSONLogic program, evaluated by the node
+tensors               {"board": i8[1, 7, 64, 96]}
+      ▼  model.onnx   tract runs your graph
+tensors               {"policy": f32[1, 5, 64, 96]}
+      ▼  the referee  reads your policy head
+action (JSON)         ["N", "-", "E"]
+```
+
+The adapter between JSON and tensors is JSONLogic data with a budget of a million operations, so I can evaluate a stranger's preprocessing without running their code.
+
+### Submission and ratings
+
+Entering takes four steps. You pick your model and its manifest on the site's submit page, and your browser uploads the two files to storage. Admission checks that both files arrived intact and that the graph answers in time, then puts your entry in a weight class by its bytes. Your entry plays one trial match against the season's baselines, and you pass whether you win or lose, as long as you don't forfeit. After that, TrueSkill rates you on the ladder in four-day rounds. Each round gives every version the same number of games and resets everyone's uncertainty, so a version's age drops out of its score.
+
+The first season, Nuptial Flight, closed with 71 entries and 164 versions. The second season, Hive Minds, has 13 entries so far, three of them the platform's own baselines, and the competitors talk on [Discord](https://discord.gg/xr9Z2mSkxr). The [Quickstart](https://tinybrains.dev/docs/quickstart.html) covers each step above in more detail.
+
+### TigerAnts, my entry
+
+As I write this, my own entry, TigerAnts, tops the Hive Minds ladder. Me topping my own ladder could look rigged. It goes through the same admission and plays on the same runners as every other entry, and its replays are public like everyone else's. I didn't train it. I built it by hand as one ONNX graph and went back to the scent maps I knew from 2011, this time as breadth-first searches in tensor operations. Each target still pulls only one ant. I tuned its constants with a search on my laptop.
+
+The version on the ladder has no learned weights. The #1 model on a ladder for tiny neural networks is a 105 KB graph of hand-built rules, and this season the rules are winning. Between 7 and 9 October, TigerAnts played 2,592 matches and finished first in 66% of them. The match at the top of this post is one of MicroAnts' 168 wins over it.
+
+<AntsReplay
+  replay="hive-minds-smallwide-maze-4p.json"
+  matchId="9876f550-81cd-4219-9885-534875b1cb73"
+  tier="player"
+  graph
+  turn={298}
+  labels={[
+    { seat: 0, name: 'FatAss II', by: 'Sriram27102003' },
+    { seat: 1, name: 'TigerAnts', by: 'codetiger' },
+    { seat: 2, name: 'brainrot-xl', by: 'eltrollado' },
+    { seat: 3, name: 'MicroAnts', by: 'christopheryang' },
+  ]}
+  caption="TigerAnts, my entry, on a four-player maze. The replay opens on turn 298, as it razes brainrot-xl's hill."
+/>
+
+### A typical TigerAnts match
+
+TigerAnts lost the match at the top of this post. This one is more typical, with four colonies on a small maze and one hill each. FatAss II, ten times TigerAnts' size, starts faster. The first war, between turns 100 and 200, is the bloodiest stretch of the match. By the middle of it, TigerAnts has seen most of the board and has the biggest colony, and it holds that lead to the end.
+
+It razes brainrot-xl's hill on turn 298, and the colony keeps growing from there to a peak of 307 ants. The fights come out close to even. TigerAnts wins on food, hatching more than three times as many ants as FatAss II.
+
+You can also watch TigerAnts' weakness in this replay. It finds MicroAnts' hill on turn 324 and takes until turn 762 to raze it. With 300 ants on the board, it keeps no more than ten near that hill for most of that time, while MicroAnts defends with ten to twenty. It never razes FatAss II's hill at all. The raze on turn 762 ends the match, because after it no colony can change the finishing order. Through all of it, TigerAnts averages 23 ms of inference a turn, about half of FatAss II's 48 ms.
+
+### Replacing a rule with a CNN
+
+Fights make up 42 to 47% of TigerAnts' moves, and its one-step fight rule is the weakest part of the graph. I tried replacing that rule with a small CNN, 9,509 int8 weights trained to imitate a full fight search. On all 76 season boards, the CNN version beat the rule-based one by 124 wins to 91, with 89 draws, a score of 0.554 against my bar of 0.55. It cleared the bar by a whisker, and it hasn't reached the ladder yet. My attempt at better hill defence the next day failed the same test, 42 wins to 55 losses.
+
+## 9 October on the ladder
+
+On 9 October, the second round of Hive Minds started at midnight UTC. By 17:39 the runners had played the whole round, 4,735 rated matches across all 76 boards, and the rated ladder went quiet until the next round.
+
+| 9 October | |
+|---|---|
+| Rated matches | 4,735 |
+| Forward passes | about 5 million |
+| Model inference | about 42 hours across the runners, in under 18 hours of play |
+| Clock runs | 37,440 |
+| Replays written | about 240 MB |
+
+Since the first season opened on 20 September, the ladder has played 20,588 matches over two seasons, and 185 model versions have entered it, baselines included.
+
+One GCP e2-small coordinates all of it, with two shared vCPUs and 2 GB of RAM. That VM runs Caddy, the website and the central backend service with its API and five clocks, and its compose file caps that service's container at 1 GB. Postgres sits on Cloud SQL's smallest tier, and R2 holds the models and replays. The total bill comes to less than \$30 a month, well under the \$50 I set out with.
+
+The Mac mini from the diagram runs every one of those forward passes, and the VM spends its two vCPUs on web requests and the clocks' SQL.
+
+## Built on Orion
+
+Disclaimer: I am affiliated with Orion and Plasmatic, and I manage the technology there, so Orion was the natural choice. I designed TinyBrains around it, and because Orion already bakes in the architectural best practices, I could spend my time building the software with AI.
+
+My backend services ship no server code. Each one is an Orion package. The central service is 150 JSON channels with a JSONLogic workflow behind each, 211 SQL files, and two small Rust plugins for TrueSkill and pairing. The runner is three channels around the game engine. Each Docker image is `orion-server` with its package inside, and the server applies that package to itself at boot.
+
+Orion also does a lot of the work I'd otherwise write myself. Sign-in with OAuth, PKCE and CSRF checks is one channel block for GitHub, and Google, Entra or Keycloak is a few lines of deployment config. Each clock's channel carries a schedule, and Orion elects one copy through Redis to run it once across all nodes. I wrote nothing to run strangers' models. Admission, inference under tract and the model cache belong to Orion, and there is no model-runner service. I wrote nothing for safe deploys either. A node answers `/readyz` with 503 until its package is serving, and it quarantines any channel whose plugin it can't verify.
+
+The trade is that my logic lives in JSON and SQL instead of Rust, with no compiler to catch my mistakes, and Orion's own tools do that job. `orion-server lint` checks the package, and `sql check` prepares every statement as the database role that will run it, which catches a missing grant before production does. Orion's source is on [GitHub](https://github.com/GoPlasmatic/Orion) if you want to read it.
+
+## What I'd do differently
+
+I'd give QA its own machines from the first day. At first, I let QA share production's VM and its db-f1-micro Postgres. That worked until the first time QA did its job: it replayed a full copy of the ladder, all five clocks over 10,000 matches, and used up the shared vCPU. Production logged 75 slow statements a minute, and its own clocks timed out. My own test environment was slowing down the live ladder.
+
+Load wasn't even the worst of it. Production's Caddy owned ports 80 and 443, so the only way to serve QA's hostname was to edit production's edge. And a QA web container sat on both compose networks, so when it asked for the backend, it got production's. QA's new website was running against the live API. Today QA has its own VM, its own Cloud SQL and its own keys, and the only thing it takes from production is a restore of production's backup. The e2-small handles production on its own. It just couldn't carry production and a full rehearsal of it at once.
+
+## The game servers, finally
+
+After spending a lot of time building the platform and writing my own neural network models, I feel the skill of building and performance tuning software has moved to model optimisation. From the outside the two look different, but once you cross the learning barrier they feel the same. I also feel the future of software engineering is more about building small models than hardcoding the logic.
+
+Even TigerAnts is going that way. My latest version has moved away from its hand-built rules.
+
+Next on my list is a second game. The `tinybrains` CLI plays a new game from a registry entry, with no new Rust, and a season's admins can bring their own runners with a season key.
+
+In 2011, I wrote that a genetic algorithm could have picked a better number than 6, and I kept such tasks for the next contest. It took fifteen years, and I had to build the contest myself, but the game servers exist now. One of them picked TigerAnts' constants on my laptop, and you can run one on yours.
+
+MicroAnts beat the #1 model with 56 KB. Can a nano model, 16 KiB at most, do the same? Hive Minds takes entries until 30 November. Start at [tinybrains.dev](https://tinybrains.dev), follow the [Quickstart](https://tinybrains.dev/docs/quickstart.html), and clone [ants-starter](https://github.com/Tiny-Brains/ants-starter).
+
+See you on the ladder.

@@ -1,0 +1,92 @@
+---
+// ArchifyDiagram — embeds a live archify diagram in a post: the real interactive
+// viewer (hover, focus, routes), not a picture of it.
+//
+// The page is a standalone archify HTML file from tinybrains/devops/diagrams/ (built
+// by devops' scripts/diagrams/build.mjs), vendored unmodified under
+// public/assets/tinybrains/diagrams/ so the post keeps the diagram it was written
+// against. To update it, rebuild in devops and copy the file over the old one.
+//
+// archify's own `?embed=1` hides its toolbar, header, cards and guides and leaves
+// only the diagram surface; `?theme=dark` matches the blog. In embed mode archify
+// draws the diagram at the frame's width with 0.5rem of padding on every side, so
+// its height is (width - 16px) * h/w + 16px. The frame is sized to exactly that,
+// which also keeps the TinyBrains build's credit line (drawn just below the diagram,
+// for a logo embed mode never shows) out of view. On a wide screen the figure breaks
+// out of the article column; on a phone it keeps a readable width and scrolls
+// sideways inside its own box.
+//
+//   src       file name under public/assets/tinybrains/diagrams/
+//   title     the frame's accessible name
+//   width     the diagram's viewBox, which sets the frame's shape
+//   height
+//   caption   optional; plain text
+//   linkLabel the text of the link that opens the full viewer
+
+interface Props {
+  src: string;
+  title: string;
+  width: number;
+  height: number;
+  caption?: string;
+  linkLabel?: string;
+}
+
+const { src, title, width, height, caption, linkLabel = 'Open the full interactive diagram' } = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const page = `${base}/assets/tinybrains/diagrams/${src}`;
+const ratio = height / width;
+---
+
+<figure class="archify-fig">
+  <div class="archify-scroll">
+    <div class="archify-frame" style={`--ratio: ${ratio}`}>
+      <iframe src={`${page}?embed=1&theme=dark`} title={title} loading="lazy"></iframe>
+    </div>
+  </div>
+  <figcaption>
+    {caption}
+    {' '}<a href={`${page}?theme=dark`} target="_blank" rel="noopener">{linkLabel} ↗</a>
+  </figcaption>
+</figure>
+
+<style>
+  /* Wider than the column on a wide screen, centred on it. The 4rem cushion is
+     more than any scrollbar, so the break-out never scrolls the page sideways. */
+  @media (min-width: 900px) {
+    .archify-fig {
+      width: min(1100px, calc(100vw - 4rem));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+  }
+  .archify-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .archify-frame {
+    position: relative;
+    /* (width - 16px) * ratio + 16px, as a share of the width. */
+    padding-top: calc(var(--ratio) * 100% + 16px * (1 - var(--ratio)));
+  }
+  .archify-frame iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+  }
+  .archify-fig figcaption {
+    max-width: 700px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  /* Below this the labels get too small to read: keep the width and scroll. */
+  @media (max-width: 760px) {
+    .archify-frame { width: 960px; }
+  }
+</style>
