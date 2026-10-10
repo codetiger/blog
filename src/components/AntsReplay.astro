@@ -116,11 +116,16 @@ const graphKind = graph === true ? 'ants' : graph || '';
   let viewerPromise: Promise<any> | null = null;
   const replays = new Map<string, Promise<unknown>>();
 
-  // A runtime-built URL with @vite-ignore: the bundle lives in public/, so Vite
-  // must leave the import alone and let the browser resolve its relative
-  // imports (and the wasm, via import.meta.url) against the public path.
+  // Not a literal `import()`: Vite wraps every one in its preload helper, whose
+  // __VITE_PRELOAD__ placeholder it fills in only after Astro has inlined this
+  // small script, so the placeholder ships as-is and throws a ReferenceError
+  // (LogicPlayground.astro dodges the same bug). Built at runtime, the import is
+  // invisible to the bundler, and the browser resolves the public bundle's
+  // relative imports (and the wasm, via import.meta.url) against its own URL.
+  const importModule = new Function('url', 'return import(url)') as (url: string) => Promise<any>;
+
   function loadViewer(): Promise<any> {
-    viewerPromise ??= import(/* @vite-ignore */ `${ASSETS}/ants/viz.js`);
+    viewerPromise ??= importModule(`${ASSETS}/ants/viz.js`);
     return viewerPromise;
   }
 
