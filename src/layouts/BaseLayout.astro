@@ -15,7 +15,10 @@ interface Props {
 const { title, description, image, type, published, width } = Astro.props;
 const base = import.meta.env.BASE_URL;
 const year = 2026;
-const maxw = width === 'home' ? '1080px' : width === 'post' ? '820px' : '700px';
+// Main column width. Header and footer always span --frame (1080px), so the brand
+// and nav stay put as you move between pages; a post's reading column is narrower,
+// and its code blocks and embeds break out to the frame width (see .bleed-wide).
+const maxw = width === 'home' ? '1080px' : width === 'post' ? '862px' : '700px';
 ---
 
 <!doctype html>
@@ -57,6 +60,8 @@ const maxw = width === 'home' ? '1080px' : width === 'post' ? '820px' : '700px';
         --accent: var(--color-accent);     /* cyan — the accent contract */
         --accent-soft: var(--color-accent-soft);
         --maxw: 700px;
+        --frame: 1080px;                    /* header / footer / wide breakouts */
+        --gutter: 1.3rem;
         --radius: var(--radius-xl);         /* 10px */
       }
       * { box-sizing: border-box; }
@@ -67,21 +72,43 @@ const maxw = width === 'home' ? '1080px' : width === 'post' ? '820px' : '700px';
         font-size: 17px;
         line-height: 1.7;
         color: var(--fg);
-        background: var(--bg);
+        /* background-color only, so the .brand-backdrop glow + grid layers apply. */
+        background-color: var(--bg);
         -webkit-font-smoothing: antialiased;
         text-rendering: optimizeLegibility;
+        /* A size container, so breakouts can measure the page with 100cqw: that
+           excludes the vertical scrollbar, where 100vw includes it and scrolls the
+           page sideways by the scrollbar's width. */
+        container-type: inline-size;
       }
       ::selection { background: var(--accent-soft); }
 
-      .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 1.3rem; }
+      .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
+
+      /* Breakouts for children of a centred column. .bleed-wide grows to the frame
+         width (never past the gutters, never narrower than the column); .bleed-full
+         spans the page edge to edge. Post code blocks take the wide track too, so
+         prose keeps a readable measure while code gets room. */
+      .bleed-wide, .post-body > pre.astro-code {
+        --bleed: max(100%, min(var(--frame), 100cqw) - 2 * var(--gutter));
+        width: var(--bleed);
+        max-width: none;
+        margin-inline: calc(50% - var(--bleed) / 2);
+      }
+      .bleed-full {
+        width: 100cqw;
+        max-width: none;
+        margin-inline: calc(50% - 50cqw);
+      }
 
       a { color: var(--accent); text-decoration: none; }
       a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
       h1, h2, h3, h4 { color: var(--heading); line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; }
-      h1 { font-size: 2rem; }
-      h2 { font-size: 1.4rem; margin-top: 2.4rem; }
-      h3 { font-size: 1.15rem; margin-top: 2rem; }
+      h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; }
+      h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; }
+      h2 { font-size: 1.5rem; margin-top: 2.4rem; }
+      h3 { font-size: 1.2rem; margin-top: 2rem; }
 
       img { max-width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--border); display: block; }
 
@@ -116,27 +143,41 @@ const maxw = width === 'home' ? '1080px' : width === 'post' ? '820px' : '700px';
         border: 1px solid var(--border);
         overflow-x: auto;
         font-size: 14px;
-        line-height: 1.55;
+        line-height: 1.6;
         margin: 1.6rem 0;
       }
-      pre code { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      /* Shiki inlines the theme's grey (#22272e); swap it for the navy inset so code
+         sits in the palette. The token colours read the same on either. */
+      pre.astro-code { background-color: var(--color-bg-inset) !important; }
+      pre code { font-family: var(--font-mono); }
+      /* JetBrains Mono would draw ">=" as "≥"; show code exactly as typed. */
+      code, pre { font-variant-ligatures: none; }
+
+      /* Display maths wider than the column scrolls inside its own box. */
+      .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.2em 0; }
 
       /* Header */
       header.site { border-bottom: 1px solid var(--border); }
+      header.site .wrap, footer.site .wrap { max-width: var(--frame); }
       header.site .wrap {
         padding-top: 1.4rem; padding-bottom: 1.4rem;
         display: flex; align-items: baseline; gap: 0.85rem; flex-wrap: wrap;
       }
-      header.site .brand { font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; color: var(--heading); }
+      header.site .brand { font-family: var(--font-display); font-weight: 700; font-size: 1.2rem; letter-spacing: -0.02em; color: var(--heading); }
       header.site .brand:hover { text-decoration: none; color: var(--accent); }
-      header.site nav.top { margin-left: auto; display: flex; gap: 1rem; font-size: 0.9rem; }
+      header.site nav.top { margin-left: auto; display: flex; gap: 1.2rem; font-size: 0.9rem; }
+      header.site nav.top a { color: var(--muted); transition: color 0.15s; }
+      header.site nav.top a:hover { color: var(--accent); text-decoration: none; }
       header.site .tagline { color: var(--muted); font-size: 0.85rem; }
+      /* On a phone the tagline pushes the nav onto a second row; drop it. */
+      @media (max-width: 560px) { header.site .tagline { display: none; } }
 
-      main.wrap { padding-top: 2.6rem; padding-bottom: 4rem; }
+      main.wrap { padding-top: 3rem; padding-bottom: 4.5rem; }
 
       footer.site { border-top: 1px solid var(--border); color: var(--muted); font-size: 0.82rem; }
       footer.site .wrap { padding-top: 1.6rem; padding-bottom: 2.4rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
       footer.site a { color: var(--muted); }
+      footer.site a:hover { color: var(--accent); }
 
       /* Tag pills (clickable) */
       .tags { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; }
@@ -155,12 +196,24 @@ const maxw = width === 'home' ? '1080px' : width === 'post' ? '820px' : '700px';
         .feed { grid-template-columns: 1fr; gap: 2.2rem; }
       }
 
-      /* Prose (post body + about page) */
-      .post-body { font-size: 1.075rem; line-height: 1.8; }
+      /* Prose (post body + about page). 18px keeps the 820px post column at ~87
+         characters a line, the same measure as before it was widened. */
+      .post-body { font-size: 1.125rem; line-height: 1.8; overflow-wrap: break-word; }
       .post-body > :first-child { margin-top: 0; }
-      .post-body p { margin: 1.35rem 0; }
+      .post-body p { margin: 1.35rem 0; text-wrap: pretty; }
+      .post-body h2 { margin-top: 3rem; scroll-margin-top: 1.5rem; }
+      .post-body h3 { margin-top: 2.2rem; scroll-margin-top: 1.5rem; }
+      /* Underline prose links so they don't rely on colour alone. */
+      .post-body a {
+        text-decoration: underline;
+        text-decoration-color: var(--color-accent-border);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+        transition: text-decoration-color 0.15s;
+      }
+      .post-body a:hover { text-decoration-color: currentColor; }
       .post-body img { margin: 1.8rem auto; }
-      .post-body figure { margin: 1.8rem 0; }
+      .post-body figure { margin-block: 1.8rem; }
       .post-body figure img { margin: 0; }
       .post-body figcaption {
         display: block; text-align: center; color: var(--muted);
@@ -170,7 +223,7 @@ const maxw = width === 'home' ? '1080px' : width === 'post' ? '820px' : '700px';
       .post-body li { margin: 0.4rem 0; }
     </style>
   </head>
-  <body style={`--maxw: ${maxw}`}>
+  <body class="brand-backdrop" style={`--maxw: ${maxw}`}>
     <header class="site">
       <div class="wrap">
         <a class="brand" href={base}>Small World</a>

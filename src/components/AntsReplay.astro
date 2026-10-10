@@ -86,7 +86,7 @@ const opts = Object.fromEntries(
 const graphKind = graph === true ? 'ants' : graph || '';
 ---
 
-<figure class:list={['ants-fig', { 'full-bleed': fullBleed }]}>
+<figure class:list={['ants-fig', { 'full-bleed bleed-full': fullBleed }]}>
   <div class="ants-stage">
     <div class="ants-widget" data-replay={replayUrl} data-opts={JSON.stringify(opts)} data-graph={graphKind}>
       <div class="ants-skeleton">
@@ -208,7 +208,7 @@ const graphKind = graph === true ? 'ants' : graph || '';
 
 <style>
   .ants-fig {
-    margin: 2rem 0;
+    margin-block: 2rem;
     /* The viewer's chrome reads these platform token names (with Cobalt
        fallbacks); point them at the blog's palette so it sits in the page. The
        board keeps its own fixed palette. */
@@ -224,11 +224,9 @@ const graphKind = graph === true ? 'ants' : graph || '';
     font-size: 0.85rem;
     margin-top: 0.6rem;
   }
+  /* Width comes from BaseLayout's .bleed-full; keep the page gutter at the sides. */
   .ants-fig.full-bleed {
-    width: 100vw;
-    margin-left: calc(50% - 50vw);
-    margin-right: calc(50% - 50vw);
-    padding: 0 1.3rem;
+    padding-inline: var(--gutter);
   }
   .ants-fig.full-bleed .ants-stage {
     max-width: 1100px;

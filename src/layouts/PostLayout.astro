@@ -22,12 +22,12 @@ const dateStr = date.toLocaleDateString('en-US', { year: 'numeric', month: 'long
 
 <BaseLayout title={title} description={excerpt} image={featureImage} type="article" published={date} width="post">
   <article>
-    <h1>{title}</h1>
+    <h1 class="post-title">{title}</h1>
     <div class="post-meta">
       <time datetime={date.toISOString()}>{dateStr}</time>
       {tags.length > 0 && <TagList tags={tags} />}
     </div>
-    {featureImage && <img class="feature" src={featureImage} alt={title} />}
+    {featureImage && <img class="feature bleed-wide" src={featureImage} alt={title} />}
     <div class="post-body">
       <slot />
     </div>
@@ -55,12 +55,18 @@ const dateStr = date.toLocaleDateString('en-US', { year: 'numeric', month: 'long
 </BaseLayout>
 
 <style>
-  h1 { margin-bottom: 0.5rem; }
+  .post-title {
+    margin: 0 0 0.9rem;
+    font-size: clamp(2rem, 1.4rem + 2.2vw, 2.85rem);
+    line-height: 1.12;
+    text-shadow: var(--glow-text);
+  }
   .post-meta {
     display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap;
-    color: var(--muted); font-size: 0.85rem; margin-bottom: 2rem;
+    color: var(--muted); font-size: 0.85rem; margin-bottom: 2.4rem;
   }
-  .feature { width: 100%; margin: 0 0 2rem; }
+  .post-meta time { font-family: var(--font-mono); font-size: 0.8rem; letter-spacing: 0.02em; }
+  .feature { margin-top: 0; margin-bottom: 2.6rem; }
   .back { font-size: 0.9rem; }
 
   .post-nav {

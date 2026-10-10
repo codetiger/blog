@@ -39,7 +39,7 @@ const page = `${base}/assets/tinybrains/diagrams/${src}`;
 const ratio = height / width;
 ---
 
-<figure class="archify-fig">
+<figure class="archify-fig bleed-wide">
   <div class="archify-scroll">
     <div class="archify-frame" style={`--ratio: ${ratio}`}>
       <iframe src={`${page}?embed=1&theme=dark`} title={title} loading="lazy"></iframe>
@@ -52,15 +52,7 @@ const ratio = height / width;
 </figure>
 
 <style>
-  /* Wider than the column on a wide screen, centred on it. The 4rem cushion is
-     more than any scrollbar, so the break-out never scrolls the page sideways. */
-  @media (min-width: 900px) {
-    .archify-fig {
-      width: min(1100px, calc(100vw - 4rem));
-      margin-left: 50%;
-      transform: translateX(-50%);
-    }
-  }
+  /* Wider than the column on a wide screen: BaseLayout's .bleed-wide. */
   .archify-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
