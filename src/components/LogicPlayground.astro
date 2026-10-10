@@ -14,15 +14,17 @@
 // WASM import rejects and evaluation never initializes. The ESM build keeps
 // `import.meta` valid and WASM initializes correctly.
 //
-// Bundle is pinned to datalogic-rs v5.0.0. To regenerate: in
-// ../Plasmatic/datalogic-rs/ui run `npm run sync-wasm && npx vite build
-// --config vite.embed-esm.config.ts`, then copy ui/dist-embed-esm/
-// datalogic-embed.{mjs,css} into public/assets/datalogic/.
+// Bundle is pinned to datalogic-rs v5.8.1. To regenerate: in
+// ~/Development/Plasmatic/datalogic-rs run `bindings/wasm/build.sh`, then in
+// ui/ run `npm ci && npm run build:embed`, and copy ui/dist-embed/
+// datalogic-embed.js → public/assets/datalogic/datalogic-embed.mjs and
+// datalogic-embed.css alongside it.
 //
 //   mode="minimal"  → Logic | Data | Result only (the flow diagram is hidden)
 //   mode="full"     → the whole debugger: editors left, flow diagram right (like
 //                     the live playground), with a step-through trace
-//   fullBleed       → break out of the 820px article column to (capped) viewport width
+//   fullBleed       → span the page width (capped at 1400px); otherwise the widget
+//                     takes the post's wide track (BaseLayout's .bleed-wide)
 
 import { encode as msgpackEncode } from '@msgpack/msgpack';
 import { deflateSync } from 'fflate';
@@ -70,7 +72,7 @@ function liveDebuggerUrl(rule: unknown, sample: unknown): string {
 const liveUrl = liveDebuggerUrl(logic, data);
 ---
 
-<figure class:list={['dl-fig', { 'full-bleed': fullBleed }]}>
+<figure class:list={['dl-fig', fullBleed ? 'full-bleed bleed-full' : 'bleed-wide']}>
   <div class="dl-stage">
     <div
       class:list={['playground-widget', `dl-${mode}`]}
@@ -178,7 +180,7 @@ const liveUrl = liveDebuggerUrl(logic, data);
       return;
     }
 
-    // Lazy: only fetch the ~2.8MB bundle + mount when a widget nears the viewport.
+    // Lazy: only fetch the ~8MB bundle + mount when a widget nears the viewport.
     const io = new IntersectionObserver(
       (entries, obs) => {
         for (const entry of entries) {
@@ -202,7 +204,7 @@ const liveUrl = liveDebuggerUrl(logic, data);
 
 <style>
   .dl-fig {
-    margin: 2rem 0;
+    margin-block: 2rem;
   }
   .dl-fig figcaption {
     display: block;
@@ -211,11 +213,9 @@ const liveUrl = liveDebuggerUrl(logic, data);
     font-size: 0.85rem;
     margin-top: 0.6rem;
   }
-  /* Break out of the 820px article column (no existing full-bleed util). */
+  /* Width comes from BaseLayout's .bleed-full; keep the page gutter at the sides. */
   .dl-fig.full-bleed {
-    width: 100vw;
-    margin-left: calc(50% - 50vw);
-    margin-right: calc(50% - 50vw);
+    padding-inline: var(--gutter);
   }
   /* Positioning context for the overlay icons; also centres the full-bleed
      widget so the corner aligns to the widget edge (not the 100vw figure). */
@@ -253,7 +253,7 @@ const liveUrl = liveDebuggerUrl(logic, data);
     height: 1.95rem;
     border-radius: 7px;
     color: var(--muted);
-    background: rgba(20, 21, 26, 0.7);
+    background: var(--hud-panel);
     border: 1px solid var(--border);
     backdrop-filter: blur(4px);
     transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
@@ -302,6 +302,29 @@ const liveUrl = liveDebuggerUrl(logic, data);
 </style>
 
 <style is:global>
+  /* Re-skin the embed's neutral greys onto the navy design tokens so the widget
+     sits in the page. Its accent and syntax colours are left alone; they carry
+     meaning in the debugger. */
+  .playground-widget .datalogic-widget[data-theme=dark] {
+    --dl-bg: var(--color-bg-inset);
+    --dl-bg-secondary: var(--color-surface-2);
+    --dl-bg-input: var(--color-bg-inset);
+    --dl-border: var(--color-border);
+    --dl-text: var(--color-fg);
+    --dl-text-muted: var(--color-muted);
+    --bg-primary: var(--color-bg-inset);
+    --bg-secondary: var(--color-surface-2);
+    --bg-tertiary: var(--color-bg-elevated);
+    --bg-hover: var(--color-accent-soft);
+    --bg-active: oklch(from var(--color-accent) l c h / 0.14);
+    --border-primary: var(--color-border);
+    --border-secondary: var(--color-border-muted);
+    --text-primary: var(--color-fg);
+    --text-secondary: var(--color-fg-secondary);
+    --text-tertiary: var(--color-muted);
+    --text-muted: var(--color-muted);
+  }
+
   /* The embed bundle ships its own (global) class names. Minimal mode hides the
      flow diagram so the compact widgets stay rule → data → result, and the full
      visual debugger is saved for the full-bleed reveal. */
@@ -415,5 +438,10 @@ const liveUrl = liveDebuggerUrl(logic, data);
     flex: 1 1 0 !important;
     height: 100% !important;
     min-width: 0 !important;
+  }
+  /* Keep the toolbar's right-hand controls (Flow/Hierarchy, Templating) clear of
+     the overlay GitHub / open-in-debugger icons in the top-right corner. */
+  .dl-full .logic-editor-toolbar {
+    padding-right: 5.5rem !important;
   }
 </style>
