@@ -1,0 +1,1419 @@
+---
+// SecureBootExplorer — interactive Apple A5 (S5L8947X) boot chain diagram.
+//
+// Uses CSS Flexbox/Grid for all hardware blocks (so text never overflows or
+// collides at any viewport/font size) paired with pure-graphic inline SVGs
+// for the GID/UID circuit knife-switches and animated signal connectors.
+
+interface Props {
+  initialStage?: number;
+  caption?: string;
+}
+
+const {
+  initialStage = 1,
+  caption = 'Click through the boot stages (or test a fault below) to watch the signal path move across NAND, the A5 AES engine’s GID/UID switches, SRAM, and DRAM.',
+} = Astro.props;
+---
+
+<figure class="sbe-fig bleed-wide" data-initial-stage={initialStage}>
+  <div class="sbe-card">
+    <!-- Top Stage Stepper -->
+    <div class="sbe-topbar">
+      <div class="sbe-tabs" role="tablist" aria-label="Apple A5 Boot Stages">
+        <button type="button" class="sbe-tab" role="tab" data-stage="0" aria-selected="false">
+          <span class="sbe-dot">R</span>
+          <span>Restore</span>
+        </button>
+        <button type="button" class="sbe-tab is-active" role="tab" data-stage="1" aria-selected="true">
+          <span class="sbe-dot">0</span>
+          <span>SecureROM</span>
+        </button>
+        <button type="button" class="sbe-tab" role="tab" data-stage="2" aria-selected="false">
+          <span class="sbe-dot">1</span>
+          <span>LLB</span>
+        </button>
+        <button type="button" class="sbe-tab" role="tab" data-stage="3" aria-selected="false">
+          <span class="sbe-dot">2</span>
+          <span>iBoot</span>
+        </button>
+        <button type="button" class="sbe-tab" role="tab" data-stage="4" aria-selected="false">
+          <span class="sbe-dot">3</span>
+          <span>tvOS + mlock</span>
+        </button>
+        <button type="button" class="sbe-tab sbe-tab-wake" role="tab" data-stage="5" aria-selected="false">
+          <span class="sbe-dot">⚡</span>
+          <span>Warm Wake</span>
+        </button>
+      </div>
+
+      <div class="sbe-arrows">
+        <button type="button" class="sbe-arrow-btn" data-action="prev" aria-label="Previous stage">◀</button>
+        <button type="button" class="sbe-arrow-btn" data-action="next" aria-label="Next stage">▶</button>
+      </div>
+    </div>
+
+    <!-- Main Hardware Diagram Board -->
+    <div class="sbe-board">
+      <!-- COLUMN 1: 8 GB NAND FLASH -->
+      <div class="sbe-col" data-zone="nand">
+        <div class="sbe-col-head">
+          <span class="sbe-col-title">8 GB NAND</span>
+          <span class="sbe-col-sub">AppleIOPFMI</span>
+        </div>
+
+        <div class="sbe-col-list">
+          <div class="sbe-node" data-node="nand-llb">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">LLB.img3</span>
+              <span class="sbe-badge" data-role="llb-tag">GID + RSA</span>
+            </div>
+            <span class="sbe-node-sub" data-role="llb-sub">Boot block 0</span>
+          </div>
+
+          <div class="sbe-node" data-node="nand-apticket">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">APTicket</span>
+              <span class="sbe-badge">RSA-2048</span>
+            </div>
+            <span class="sbe-node-sub">Signed SHA-1 hashes</span>
+          </div>
+
+          <div class="sbe-node" data-node="nand-iboot">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">iBoot.img3</span>
+              <span class="sbe-badge" data-role="iboot-tag">UID KBAG</span>
+            </div>
+            <span class="sbe-node-sub" data-role="iboot-sub">Main bootloader</span>
+          </div>
+
+          <div class="sbe-node" data-node="nand-kernel">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">DevTree + XNU</span>
+              <span class="sbe-badge" data-role="kern-tag">UID KBAG</span>
+            </div>
+            <span class="sbe-node-sub" data-role="kern-sub">tvOS 7.9 kernel</span>
+          </div>
+
+          <div class="sbe-node" data-node="nand-user">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">RootFS Payload</span>
+              <span class="sbe-badge">Untether</span>
+            </div>
+            <span class="sbe-node-sub">etasonATV · pin · stage1</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONNECTOR 1: NAND <-> A5 DIE -->
+      <div class="sbe-link" data-link="nand-die" aria-hidden="true">
+        <svg viewBox="0 0 36 120" class="sbe-link-svg">
+          <path d="M 2 60 L 30 60" class="sbe-link-line" />
+          <polygon points="26,55 34,60 26,65" class="sbe-link-head" />
+        </svg>
+      </div>
+
+      <!-- COLUMN 2: APPLE A5 SILICON DIE -->
+      <div class="sbe-col sbe-col-die" data-zone="die">
+        <div class="sbe-col-head">
+          <span class="sbe-col-title">Apple A5 Die (S5L8947X)</span>
+          <span class="sbe-col-sub" data-role="cpu-mode">PC: 0x00000000 · MMU OFF</span>
+        </div>
+
+        <div class="sbe-col-list">
+          <!-- Mask ROM -->
+          <div class="sbe-node" data-node="die-rom">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">Mask ROM (SecureROM)</span>
+              <span class="sbe-addr">0x00000000</span>
+            </div>
+            <div class="sbe-chip-pair">
+              <span class="sbe-mini-chip" data-node="chip-rsa" data-role="rom-rsa">RSA-2048 Verify</span>
+              <span class="sbe-mini-chip" data-node="chip-dfu" data-role="rom-dfu">USB DFU (checkm8)</span>
+            </div>
+          </div>
+
+          <!-- Hardware AES Engine (AES0) -->
+          <div class="sbe-node sbe-aes-node" data-node="die-aes">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">Hardware AES Engine (AES0)</span>
+              <span class="sbe-addr">0x38500000</span>
+            </div>
+
+            <div class="sbe-isolation-bar" data-node="cpu-wall" data-role="wall-text">
+              🛡️ CPU cannot read GID / UID key registers
+            </div>
+
+            <!-- GID Switch -->
+            <div class="sbe-sw-card" data-switch="gid" data-tone="active">
+              <div class="sbe-sw-meta">
+                <div class="sbe-sw-title">
+                  <span class="sbe-key-tag">GID</span>
+                  <span>Group Key</span>
+                </div>
+                <span class="sbe-sw-state" data-role="gid-status">USED → LOCKED 🔒</span>
+              </div>
+              <svg class="sbe-sw-svg" viewBox="0 0 88 28" aria-hidden="true">
+                <line x1="6" y1="16" x2="28" y2="16" class="sbe-sw-wire" />
+                <circle cx="28" cy="16" r="3.2" class="sbe-sw-dot" />
+                <line x1="28" y1="16" x2="56" y2="5" class="sbe-sw-blade" data-role="gid-blade" />
+                <circle cx="60" cy="16" r="3.2" class="sbe-sw-dot" />
+                <line x1="60" y1="16" x2="82" y2="16" class="sbe-sw-wire sbe-sw-out" />
+              </svg>
+            </div>
+
+            <!-- UID Switch -->
+            <div class="sbe-sw-card" data-switch="uid" data-tone="standby">
+              <div class="sbe-sw-meta">
+                <div class="sbe-sw-title">
+                  <span class="sbe-key-tag">UID</span>
+                  <span>Unique Chip Key</span>
+                </div>
+                <span class="sbe-sw-state" data-role="uid-status">CONNECTED</span>
+              </div>
+              <svg class="sbe-sw-svg" viewBox="0 0 88 28" aria-hidden="true">
+                <line x1="6" y1="16" x2="28" y2="16" class="sbe-sw-wire" />
+                <circle cx="28" cy="16" r="3.2" class="sbe-sw-dot" />
+                <line x1="28" y1="16" x2="60" y2="16" class="sbe-sw-blade" data-role="uid-blade" />
+                <circle cx="60" cy="16" r="3.2" class="sbe-sw-dot" />
+                <line x1="60" y1="16" x2="82" y2="16" class="sbe-sw-wire sbe-sw-out" />
+              </svg>
+            </div>
+
+            <div class="sbe-aes-op" data-role="aes-op">
+              LLB.KBAG ──[ GID ]──► LLB Key ──► Flip Lockout
+            </div>
+          </div>
+
+          <!-- PMGR / Wake -->
+          <div class="sbe-node" data-node="die-pmgr">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">PMGR · NVRAM · Wake</span>
+              <span class="sbe-badge" data-role="pmgr-tag">Cold Boot</span>
+            </div>
+            <span class="sbe-node-sub" data-role="pmgr-sub">auto-boot="true" · VBUS=0V</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONNECTOR 2: A5 DIE -> SRAM / SINKS -->
+      <div class="sbe-link" data-link="die-sram" aria-hidden="true">
+        <svg viewBox="0 0 36 120" class="sbe-link-svg">
+          <path d="M 2 60 L 30 60" class="sbe-link-line" />
+          <polygon points="26,55 34,60 26,65" class="sbe-link-head" />
+        </svg>
+      </div>
+
+      <!-- COLUMN 3: ON-CHIP SRAM & HALT SINKS -->
+      <div class="sbe-col" data-zone="sram">
+        <div class="sbe-col-head">
+          <span class="sbe-col-title">On-Chip SRAM</span>
+          <span class="sbe-col-sub">0x34000000 · 1 MB</span>
+        </div>
+
+        <div class="sbe-col-list">
+          <div class="sbe-node" data-node="sram-box">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name" data-role="sram-title">LLB Decrypted</span>
+              <span class="sbe-badge" data-role="sram-tag">Volatile</span>
+            </div>
+            <span class="sbe-node-sub" data-role="sram-sub">SecureROM stack &amp; LLB code</span>
+          </div>
+
+          <div class="sbe-divider-label">Boot Halt Sinks</div>
+
+          <div class="sbe-node sbe-sink" data-node="sink-dfu">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">USB DFU Mode</span>
+              <span class="sbe-badge" data-role="dfu-tag">Stage 0</span>
+            </div>
+            <span class="sbe-node-sub" data-role="dfu-sub">Halts here on LLB RSA fail</span>
+          </div>
+
+          <div class="sbe-node sbe-sink" data-node="sink-rec">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name">Recovery Mode</span>
+              <span class="sbe-badge" data-role="rec-tag">Stage 1/2</span>
+            </div>
+            <span class="sbe-node-sub" data-role="rec-sub">Halts on SHA-1 / NVRAM / USB</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONNECTOR 3: SRAM/DIE -> 512 MB DRAM -->
+      <div class="sbe-link" data-link="sram-dram" aria-hidden="true">
+        <svg viewBox="0 0 36 120" class="sbe-link-svg">
+          <path d="M 2 60 L 30 60" class="sbe-link-line" />
+          <polygon points="26,55 34,60 26,65" class="sbe-link-head" />
+        </svg>
+      </div>
+
+      <!-- COLUMN 4: EXTERNAL 512 MB DRAM -->
+      <div class="sbe-col" data-zone="dram" data-dram-state="off">
+        <div class="sbe-col-head">
+          <span class="sbe-col-title">512 MB DRAM</span>
+          <span class="sbe-col-sub" data-role="dram-sub">OFFLINE in Stage 0</span>
+        </div>
+
+        <div class="sbe-col-list">
+          <div class="sbe-node" data-node="dram-base">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name" data-role="dram-base-title">Uninitialized</span>
+              <span class="sbe-addr">0x80000000</span>
+            </div>
+            <span class="sbe-node-sub" data-role="dram-base-sub">Clocks off in Stage 0</span>
+          </div>
+
+          <div class="sbe-node" data-node="dram-user">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name" data-role="dram-user-title">Userland (~501 MB)</span>
+              <span class="sbe-addr">XNU RAM</span>
+            </div>
+            <span class="sbe-node-sub" data-role="dram-user-sub">Inactive until OS boots</span>
+          </div>
+
+          <div class="sbe-node" data-node="dram-tramp">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name" data-role="dram-tramp-title">XNU Ceiling</span>
+              <span class="sbe-addr">0x9f000000</span>
+            </div>
+            <span class="sbe-node-sub" data-role="dram-tramp-sub">5.4 MB gap below page tables</span>
+          </div>
+
+          <div class="sbe-node" data-node="dram-fb">
+            <div class="sbe-node-row">
+              <span class="sbe-node-name" data-role="dram-fb-title">Framebuffer</span>
+              <span class="sbe-addr">0x9f600000</span>
+            </div>
+            <span class="sbe-node-sub" data-role="dram-fb-sub">10.6 MB reserved above XNU</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Single-Line Status Bar -->
+    <div class="sbe-status" data-role="status-strip" data-tone="ok">
+      <span class="sbe-status-badge" data-role="status-badge">STAGE 0 · SECUREROM</span>
+      <p class="sbe-status-text" data-role="status-text">
+        Runs from Mask ROM in SRAM (512 MB DRAM is still offline). Verifies LLB’s RSA-2048 signature, decrypts LLB via GID, then flips the one-way GID lockout switch.
+      </p>
+    </div>
+
+    <!-- Compact Fault Injection Bar -->
+    <div class="sbe-faults">
+      <span class="sbe-faults-label">Test a fault:</span>
+      <button type="button" class="sbe-pill" data-fault="patch-llb">Patch LLB on NAND</button>
+      <button type="button" class="sbe-pill" data-fault="checkm8">checkm8 + Reboot</button>
+      <button type="button" class="sbe-pill" data-fault="unsigned-kern">Unsigned Kernel</button>
+      <button type="button" class="sbe-pill" data-fault="read-keys">CPU Read GID/UID</button>
+      <button type="button" class="sbe-pill" data-fault="autoboot">nvram auto-boot=1</button>
+      <button type="button" class="sbe-pill" data-fault="vbus">USB Cable Plugged In</button>
+      <button type="button" class="sbe-pill sbe-pill-reset" data-action="reset-fault" hidden>✕ Reset</button>
+    </div>
+  </div>
+
+  {caption && <figcaption class="sbe-caption">{caption}</figcaption>}
+</figure>
+
+<script>
+  type Tone = 'ok' | 'bypass' | 'warn' | 'fail';
+  type LinkTone = 'off' | 'cyan' | 'green' | 'amber' | 'red';
+
+  interface StateSpec {
+    id: number;
+    tone: Tone;
+    badge: string;
+    summary: string;
+    cpuMode: string;
+    gidOpen: boolean;
+    gidStatus: string;
+    gidTone: 'active' | 'standby' | 'locked';
+    uidOpen: boolean;
+    uidStatus: string;
+    uidTone: 'active' | 'standby' | 'locked';
+    aesOp: string;
+    links: {
+      'nand-die': LinkTone;
+      'die-sram': LinkTone;
+      'sram-dram': LinkTone;
+    };
+    activeNodes: string[];
+    bypassNodes?: string[];
+    warnNodes?: string[];
+    failNodes?: string[];
+    dramState: 'off' | 'on' | 'bypass';
+    dramSub: string;
+    labels: Record<string, string>;
+  }
+
+  const STAGES: StateSpec[] = [
+    // 0: Restore Time
+    {
+      id: 0,
+      tone: 'ok',
+      badge: 'RESTORE TIME',
+      summary: 'During firmware restore, AES0 uses GID to unlock factory keys, then re-encrypts iBoot and XNU keys with this chip’s unique UID before writing them to NAND.',
+      cpuMode: 'RESTORE RAMDISK · MMU ON',
+      gidOpen: false,
+      gidStatus: 'ACTIVE (Unwrap)',
+      gidTone: 'active',
+      uidOpen: false,
+      uidStatus: 'ACTIVE (Re-wrap)',
+      uidTone: 'active',
+      aesOp: 'Factory KBAG ──[GID]──► Key ──[UID]──► NAND KBAG',
+      links: { 'nand-die': 'green', 'die-sram': 'cyan', 'sram-dram': 'cyan' },
+      activeNodes: ['nand-iboot', 'nand-kernel', 'nand-apticket', 'die-aes'],
+      dramState: 'on',
+      dramSub: 'ONLINE (Restore)',
+      labels: {
+        'iboot-tag': 'GID → UID',
+        'iboot-sub': 'Re-wrapped w/ chip UID',
+        'kern-tag': 'GID → UID',
+        'kern-sub': 'Re-wrapped w/ chip UID',
+        'dram-base-title': 'Restore Ramdisk',
+        'dram-base-sub': 'Writing UID-wrapped NAND',
+      },
+    },
+
+    // 1: Stage 0 - SecureROM
+    {
+      id: 1,
+      tone: 'ok',
+      badge: 'STAGE 0 · SECUREROM',
+      summary: 'Runs from Mask ROM in SRAM (512 MB DRAM is still offline). Verifies LLB’s RSA-2048 signature, decrypts LLB via GID, then flips the one-way GID lockout switch.',
+      cpuMode: 'PC: 0x00000000 · MMU OFF',
+      gidOpen: true,
+      gidStatus: 'USED → LOCKED 🔒',
+      gidTone: 'active',
+      uidOpen: false,
+      uidStatus: 'CONNECTED (Idle)',
+      uidTone: 'standby',
+      aesOp: 'LLB.KBAG ──[ GID ]──► LLB Key ──► Lock GID!',
+      links: { 'nand-die': 'cyan', 'die-sram': 'cyan', 'sram-dram': 'off' },
+      activeNodes: ['nand-llb', 'die-rom', 'chip-rsa', 'die-aes', 'sram-box'],
+      dramState: 'off',
+      dramSub: 'OFFLINE in Stage 0',
+      labels: {
+        'llb-tag': '✓ RSA OK',
+        'sram-title': '✓ LLB Decrypted',
+        'sram-sub': 'Loaded @ 0x34000000',
+      },
+    },
+
+    // 2: Stage 1 - LLB
+    {
+      id: 2,
+      tone: 'ok',
+      badge: 'STAGE 1 · LLB',
+      summary: 'LLB runs in SRAM and initializes 512 MB DRAM. Because GID is now disconnected, LLB uses the UID switch in AES0 to unwrap iBoot into DRAM and checks APTicket.',
+      cpuMode: 'PC: 0x3400xxxx · MMU OFF',
+      gidOpen: true,
+      gidStatus: 'LOCKED OUT 🔒',
+      gidTone: 'locked',
+      uidOpen: false,
+      uidStatus: 'ACTIVE (Unwrap)',
+      uidTone: 'active',
+      aesOp: 'iBoot.KBAG ──[ UID ]──► Decrypt iBoot to DRAM',
+      links: { 'nand-die': 'cyan', 'die-sram': 'cyan', 'sram-dram': 'cyan' },
+      activeNodes: ['nand-apticket', 'nand-iboot', 'die-aes', 'sram-box', 'dram-base'],
+      dramState: 'on',
+      dramSub: 'ONLINE (512 MB)',
+      labels: {
+        'iboot-tag': '✓ SHA-1 OK',
+        'sram-title': 'Running LLB',
+        'sram-sub': 'Initializes 512 MB DRAM',
+        'dram-base-title': '✓ iBoot Loaded',
+        'dram-base-sub': 'Decrypted & SHA-1 verified',
+      },
+    },
+
+    // 3: Stage 2 - iBoot
+    {
+      id: 3,
+      tone: 'ok',
+      badge: 'STAGE 2 · IBOOT',
+      summary: 'iBoot checks auto-boot="true" & USB VBUS=0V, uses UID to decrypt DeviceTree + XNU into DRAM, verifies APTicket hashes, and locks out UID before jumping to XNU.',
+      cpuMode: 'PC: 0x8000xxxx · MMU OFF',
+      gidOpen: true,
+      gidStatus: 'LOCKED OUT 🔒',
+      gidTone: 'locked',
+      uidOpen: true,
+      uidStatus: 'USED → LOCKED 🔒',
+      uidTone: 'active',
+      aesOp: 'XNU.KBAG ──[ UID ]──► XNU ──► Lock UID!',
+      links: { 'nand-die': 'cyan', 'die-sram': 'cyan', 'sram-dram': 'cyan' },
+      activeNodes: ['nand-apticket', 'nand-kernel', 'die-aes', 'die-pmgr', 'dram-base'],
+      dramState: 'on',
+      dramSub: 'ONLINE (XNU Ready)',
+      labels: {
+        'kern-tag': '✓ SHA-1 OK',
+        'sram-title': 'Keys Scrubbed',
+        'sram-sub': 'Bootloader memory cleared',
+        'dram-base-title': '✓ XNU Kernel Ready',
+        'dram-base-sub': 'Both GID & UID now locked',
+      },
+    },
+
+    // 4: Stage 3 - tvOS + Untether + mlock
+    {
+      id: 4,
+      tone: 'ok',
+      badge: 'STAGE 3 · TVOS + MLOCK',
+      summary: 'Both hardware keys are locked. etasonATV exploits XNU (tfp0), pin wires 1,200×4KB Linux chunks in userland RAM with mlock(), and kloader arms stage1 at 0x9f000000.',
+      cpuMode: 'XNU · MMU ON (Virtual)',
+      gidOpen: true,
+      gidStatus: 'LOCKED OUT 🔒',
+      gidTone: 'locked',
+      uidOpen: true,
+      uidStatus: 'LOCKED OUT 🔒',
+      uidTone: 'locked',
+      aesOp: 'Both GID & UID Locked — Staging Linux in RAM',
+      links: { 'nand-die': 'off', 'die-sram': 'cyan', 'sram-dram': 'cyan' },
+      activeNodes: ['nand-user', 'die-pmgr', 'dram-user', 'dram-tramp'],
+      dramState: 'on',
+      dramSub: '1,200 PAGES WIRED',
+      labels: {
+        'pmgr-tag': '2s RTC Armed',
+        'pmgr-sub': 'arm_init_tramp → 0x9f000000',
+        'dram-base-title': 'tvOS XNU (tfp0)',
+        'dram-base-sub': 'Exploited in ~95s',
+        'dram-user-title': '📌 1,200×4KB Chunks',
+        'dram-user-sub': 'Wired in RAM via mlock()',
+        'dram-tramp-title': '🎯 stage1 (1,168 B)',
+        'dram-tramp-sub': 'Safely below 0x9f570000',
+      },
+    },
+
+    // 5: Warm Wake Bypass
+    {
+      id: 5,
+      tone: 'bypass',
+      badge: 'WARM WAKE BYPASS ⚡',
+      summary: 'On a warm wake from deep sleep, DRAM keeps our 1,200 mlock’d pages in self-refresh while SecureROM skips NAND checks and jumps straight to 0x9f000000 (stage1 → Linux 6.12)!',
+      cpuMode: 'WARM WAKE · MMU OFF → LINUX',
+      gidOpen: true,
+      gidStatus: 'BYPASSED ⚡',
+      gidTone: 'locked',
+      uidOpen: true,
+      uidStatus: 'BYPASSED ⚡',
+      uidTone: 'locked',
+      aesOp: '⚡ Warm Wake Fast-Path: NAND & AES Skipped!',
+      links: { 'nand-die': 'off', 'die-sram': 'green', 'sram-dram': 'green' },
+      activeNodes: [],
+      bypassNodes: ['die-rom', 'die-pmgr', 'dram-base', 'dram-user', 'dram-tramp', 'dram-fb'],
+      dramState: 'bypass',
+      dramSub: '🐧 LINUX 6.12 BOOTED',
+      labels: {
+        'pmgr-tag': '⚡ Warm Wake',
+        'pmgr-sub': 'Jump → 0x9f000000 (stage1)',
+        'dram-tramp-title': '1. stage1 Wakes Here',
+        'dram-tramp-sub': 'Scans RAM with MMU OFF',
+        'dram-user-title': '2. Finds 1,200 Chunks',
+        'dram-user-sub': 'Verifies 32B Magic + CRC32',
+        'dram-fb-title': '3. Reassembles Here',
+        'dram-fb-sub': '4.9 MB built @ 0x9f600000',
+        'dram-base-title': '4. Linux 6.12 Boots! 🐧',
+        'dram-base-sub': 'Copied to 0x80000000 (480MB free)',
+      },
+    },
+  ];
+
+  const FAULTS: Record<string, StateSpec> = {
+    'patch-llb': {
+      ...STAGES[1],
+      tone: 'fail',
+      badge: 'FAULT · PATCHED LLB',
+      summary: 'Flipping even 1 bit in LLB on NAND fails SecureROM’s RSA-2048 signature verification at 0x00000000, halting boot into USB DFU Mode.',
+      aesOp: '✗ HALTED — RSA-2048 check failed before AES',
+      links: { 'nand-die': 'red', 'die-sram': 'red', 'sram-dram': 'off' },
+      activeNodes: [],
+      failNodes: ['nand-llb', 'die-rom', 'chip-rsa', 'sink-dfu'],
+      labels: {
+        'llb-tag': '✗ BAD SIG',
+        'rom-rsa': '✗ RSA Failed!',
+        'dfu-tag': '🚨 HALTED',
+        'dfu-sub': 'Dropped into USB DFU Mode',
+      },
+    },
+    checkm8: {
+      ...STAGES[1],
+      tone: 'warn',
+      badge: 'FAULT · CHECKM8 + REBOOT',
+      summary: 'checkm8 exploits USB DFU in volatile on-chip SRAM (0x34000000). The instant power cuts or the box reboots, SRAM wipes and unpatched Mask ROM demands a USB host again.',
+      aesOp: '⚠ Volatile SRAM exploit disappears on reboot',
+      links: { 'nand-die': 'off', 'die-sram': 'amber', 'sram-dram': 'off' },
+      activeNodes: [],
+      warnNodes: ['die-rom', 'chip-dfu', 'sram-box', 'sink-dfu'],
+      labels: {
+        'rom-dfu': '⚠ USB Exploit',
+        'sram-title': '⚠ Wiped on Reset!',
+        'sram-sub': 'checkm8 lives only in SRAM',
+        'dfu-tag': '⚠ TETHERED',
+        'dfu-sub': 'Needs USB host every boot',
+      },
+    },
+    'unsigned-kern': {
+      ...STAGES[3],
+      tone: 'fail',
+      badge: 'FAULT · UNSIGNED KERNEL',
+      summary: 'Replacing XNU on NAND fails iBoot’s APTicket SHA-1 hash check (and Mainline Linux has no driver for Apple’s proprietary SwissPPNFTL NAND), dropping into Recovery Mode.',
+      aesOp: '✗ HALTED — Kernel SHA-1 mismatch vs APTicket',
+      links: { 'nand-die': 'red', 'die-sram': 'red', 'sram-dram': 'off' },
+      activeNodes: [],
+      failNodes: ['nand-apticket', 'nand-kernel', 'sink-rec'],
+      labels: {
+        'kern-tag': '✗ HASH FAIL',
+        'rec-tag': '🚨 HALTED',
+        'rec-sub': 'APTicket SHA-1 mismatch!',
+      },
+    },
+    'read-keys': {
+      ...STAGES[1],
+      tone: 'warn',
+      badge: 'PROBE · CPU READ GID/UID',
+      summary: 'Software running on the A5 CPU can never dump GID or UID bytes to decrypt firmware offline: the keys are wired directly inside AES0 silicon with no CPU read register.',
+      aesOp: 'CPU ldr [AES0_KEY] ──► 0x00000000 (Blocked)',
+      links: { 'nand-die': 'off', 'die-sram': 'off', 'sram-dram': 'off' },
+      activeNodes: [],
+      warnNodes: ['die-aes', 'cpu-wall'],
+      labels: {
+        'wall-text': '🚨 CPU Read Blocked: Returns 0x00000000',
+      },
+    },
+    autoboot: {
+      ...STAGES[3],
+      tone: 'fail',
+      badge: 'TRAP · NVRAM AUTO-BOOT=1',
+      summary: 'Blackb0x sets nvram auto-boot=1, but iBoot strictly checks for the string "true". Every reboot or power cut drops straight into Recovery Mode until set to "true".',
+      links: { 'nand-die': 'off', 'die-sram': 'red', 'sram-dram': 'off' },
+      activeNodes: [],
+      failNodes: ['die-pmgr', 'sink-rec'],
+      labels: {
+        'pmgr-tag': '✗ Halt!',
+        'pmgr-sub': '✗ auto-boot=1 (Needs "true")',
+        'rec-tag': '🚨 HALTED',
+        'rec-sub': 'Stuck waiting for iTunes',
+      },
+    },
+    vbus: {
+      ...STAGES[3],
+      tone: 'warn',
+      badge: 'TRAP · MICRO-USB VBUS=5V',
+      summary: 'If iBoot senses 5V on the Micro-USB port during cold boot, it pauses normal NAND boot expecting a host computer. The USB cable must be unplugged for standalone operation.',
+      links: { 'nand-die': 'off', 'die-sram': 'amber', 'sram-dram': 'off' },
+      activeNodes: [],
+      warnNodes: ['die-pmgr', 'sink-rec'],
+      labels: {
+        'pmgr-tag': '⚠ USB Wait',
+        'pmgr-sub': '⚠ VBUS=5V! Unplug USB cable',
+        'rec-tag': '⚠ PAUSED',
+        'rec-sub': 'Waiting for USB host PC',
+      },
+    },
+  };
+
+  const DEFAULT_LABELS: Record<string, string> = {
+    'llb-tag': 'GID + RSA',
+    'llb-sub': 'Boot block 0',
+    'iboot-tag': 'UID KBAG',
+    'iboot-sub': 'Main bootloader',
+    'kern-tag': 'UID KBAG',
+    'kern-sub': 'tvOS 7.9 kernel',
+    'rom-rsa': 'RSA-2048 Verify',
+    'rom-dfu': 'USB DFU (checkm8)',
+    'wall-text': '🛡️ CPU cannot read GID / UID key registers',
+    'pmgr-tag': 'Cold Boot',
+    'pmgr-sub': 'auto-boot="true" · VBUS=0V',
+    'sram-title': 'LLB Decrypted',
+    'sram-tag': 'Volatile',
+    'sram-sub': 'SecureROM stack & LLB code',
+    'dfu-tag': 'Stage 0',
+    'dfu-sub': 'Halts here on LLB RSA fail',
+    'rec-tag': 'Stage 1/2',
+    'rec-sub': 'Halts on SHA-1 / NVRAM / USB',
+    'dram-base-title': 'Uninitialized',
+    'dram-base-sub': 'Clocks off in Stage 0',
+    'dram-user-title': 'Userland (~501 MB)',
+    'dram-user-sub': 'Inactive until OS boots',
+    'dram-tramp-title': 'XNU Ceiling',
+    'dram-tramp-sub': '5.4 MB gap below page tables',
+    'dram-fb-title': 'Framebuffer',
+    'dram-fb-sub': '10.6 MB reserved above XNU',
+  };
+
+  function initDiagram(fig: HTMLElement) {
+    if (fig.dataset.ready === '1') return;
+    fig.dataset.ready = '1';
+
+    let stageIdx = Number(fig.dataset.initialStage ?? 1);
+    let faultKey: string | null = null;
+
+    const tabs = Array.from(fig.querySelectorAll<HTMLButtonElement>('.sbe-tab'));
+    const pills = Array.from(fig.querySelectorAll<HTMLButtonElement>('.sbe-pill[data-fault]'));
+    const resetBtn = fig.querySelector<HTMLButtonElement>('[data-action="reset-fault"]')!;
+    const prevBtn = fig.querySelector<HTMLButtonElement>('[data-action="prev"]')!;
+    const nextBtn = fig.querySelector<HTMLButtonElement>('[data-action="next"]')!;
+
+    const setRoleText = (role: string, val: string) => {
+      const el = fig.querySelector<HTMLElement>(`[data-role="${role}"]`);
+      if (el) el.textContent = val;
+    };
+
+    function render() {
+      const state = faultKey ? FAULTS[faultKey] : STAGES[stageIdx];
+
+      tabs.forEach((t, i) => {
+        const active = i === state.id;
+        t.classList.toggle('is-active', active);
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+
+      prevBtn.disabled = !faultKey && stageIdx === 0;
+      nextBtn.disabled = !faultKey && stageIdx === STAGES.length - 1;
+
+      pills.forEach((p) => p.classList.toggle('is-active', p.dataset.fault === faultKey));
+      resetBtn.hidden = !faultKey;
+
+      Object.entries(DEFAULT_LABELS).forEach(([k, v]) => setRoleText(k, v));
+      Object.entries(state.labels).forEach(([k, v]) => setRoleText(k, v));
+
+      setRoleText('cpu-mode', state.cpuMode);
+      setRoleText('aes-op', state.aesOp);
+      setRoleText('dram-sub', state.dramSub);
+
+      const dramZone = fig.querySelector<HTMLElement>('[data-zone="dram"]')!;
+      dramZone.dataset.dramState = state.dramState;
+
+      const strip = fig.querySelector<HTMLElement>('[data-role="status-strip"]')!;
+      strip.dataset.tone = state.tone;
+      setRoleText('status-badge', state.badge);
+      setRoleText('status-text', state.summary);
+
+      // Switches
+      const gidCard = fig.querySelector<HTMLElement>('[data-switch="gid"]')!;
+      const uidCard = fig.querySelector<HTMLElement>('[data-switch="uid"]')!;
+      const gidBlade = fig.querySelector<SVGLineElement>('[data-role="gid-blade"]')!;
+      const uidBlade = fig.querySelector<SVGLineElement>('[data-role="uid-blade"]')!;
+
+      gidCard.dataset.tone = state.gidTone;
+      uidCard.dataset.tone = state.uidTone;
+      setRoleText('gid-status', state.gidStatus);
+      setRoleText('uid-status', state.uidStatus);
+
+      // Blade closed: (28,16)->(60,16); open: (28,16)->(56,5)
+      gidBlade.setAttribute('x2', state.gidOpen ? '56' : '60');
+      gidBlade.setAttribute('y2', state.gidOpen ? '5' : '16');
+      uidBlade.setAttribute('x2', state.uidOpen ? '56' : '60');
+      uidBlade.setAttribute('y2', state.uidOpen ? '5' : '16');
+
+      // Links
+      Object.entries(state.links).forEach(([k, tone]) => {
+        const el = fig.querySelector<HTMLElement>(`[data-link="${k}"]`);
+        if (el) el.dataset.tone = tone;
+      });
+
+      // Nodes
+      const activeSet = new Set(state.activeNodes);
+      const bypassSet = new Set(state.bypassNodes ?? []);
+      const warnSet = new Set(state.warnNodes ?? []);
+      const failSet = new Set(state.failNodes ?? []);
+
+      fig.querySelectorAll<HTMLElement>('[data-node]').forEach((node) => {
+        const k = node.dataset.node!;
+        node.classList.toggle('is-active', activeSet.has(k));
+        node.classList.toggle('is-bypass', bypassSet.has(k));
+        node.classList.toggle('is-warn', warnSet.has(k));
+        node.classList.toggle('is-fail', failSet.has(k));
+      });
+    }
+
+    tabs.forEach((t) => {
+      t.addEventListener('click', () => {
+        stageIdx = Number(t.dataset.stage ?? 1);
+        faultKey = null;
+        render();
+      });
+    });
+
+    prevBtn.addEventListener('click', () => {
+      faultKey = null;
+      if (stageIdx > 0) {
+        stageIdx -= 1;
+        render();
+      }
+    });
+
+    nextBtn.addEventListener('click', () => {
+      faultKey = null;
+      if (stageIdx < STAGES.length - 1) {
+        stageIdx += 1;
+        render();
+      }
+    });
+
+    pills.forEach((p) => {
+      p.addEventListener('click', () => {
+        const k = p.dataset.fault!;
+        if (faultKey === k) {
+          faultKey = null;
+        } else {
+          faultKey = k;
+          stageIdx = FAULTS[k].id;
+        }
+        render();
+      });
+    });
+
+    resetBtn.addEventListener('click', () => {
+      faultKey = null;
+      render();
+    });
+
+    render();
+  }
+
+  function setup() {
+    document.querySelectorAll<HTMLElement>('.sbe-fig').forEach(initDiagram);
+  }
+  setup();
+  document.addEventListener('astro:page-load', setup);
+</script>
+
+<style>
+  .sbe-fig {
+    margin: 2rem 0;
+  }
+
+  .sbe-card {
+    background: var(--surface, #0b111b);
+    border: 1px solid var(--border, #1e293b);
+    border-radius: var(--radius, 10px);
+    overflow: hidden;
+  }
+
+  /* Top Stage Stepper */
+  .sbe-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    padding: 0.85rem 1.2rem;
+    background: var(--surface-2, #0f172a);
+    border-bottom: 1px solid var(--border, #1e293b);
+  }
+
+  .sbe-tabs {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    flex: 1;
+  }
+
+  .sbe-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.48rem;
+    padding: 0.48rem 0.85rem;
+    border-radius: 7px;
+    border: 1px solid var(--border, #1e293b);
+    background: rgba(15, 23, 42, 0.6);
+    color: var(--muted, #94a3b8);
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .sbe-tab:hover {
+    color: var(--heading, #f8fafc);
+    border-color: rgba(56, 189, 248, 0.4);
+  }
+
+  .sbe-tab.is-active {
+    color: var(--heading, #f8fafc);
+    background: rgba(56, 189, 248, 0.14);
+    border-color: var(--accent, #38bdf8);
+  }
+
+  .sbe-tab.sbe-tab-wake.is-active {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: #10b981;
+  }
+
+  .sbe-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.68rem;
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--fg, #cbd5e1);
+    flex-shrink: 0;
+  }
+
+  .sbe-tab.is-active .sbe-dot {
+    background: var(--accent, #38bdf8);
+    color: #020617;
+    font-weight: 700;
+  }
+
+  .sbe-tab.sbe-tab-wake.is-active .sbe-dot {
+    background: #10b981;
+  }
+
+  .sbe-arrows {
+    display: flex;
+    gap: 0.4rem;
+    flex-shrink: 0;
+  }
+
+  .sbe-arrow-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    border: 1px solid var(--border, #1e293b);
+    background: var(--surface, #0b111b);
+    color: var(--fg, #cbd5e1);
+    cursor: pointer;
+    font-size: 0.75rem;
+  }
+
+  .sbe-arrow-btn:hover:not(:disabled) {
+    border-color: var(--accent, #38bdf8);
+    color: #fff;
+  }
+
+  .sbe-arrow-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  /* Main 4-Column Hardware Board */
+  .sbe-board {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1.42fr) 32px minmax(0, 0.96fr) 32px minmax(0, 1.04fr);
+    align-items: stretch;
+    min-height: 500px;
+    padding: 1.35rem 1.2rem;
+    background: #070c15;
+  }
+
+  .sbe-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid var(--border, #1e293b);
+    border-radius: 10px;
+    overflow: hidden;
+    transition: opacity 0.2s;
+  }
+
+  .sbe-col-die {
+    background: rgba(15, 23, 42, 0.72);
+    border-color: rgba(56, 189, 248, 0.28);
+  }
+
+  .sbe-col[data-dram-state='off'] {
+    opacity: 0.45;
+  }
+
+  .sbe-col-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.3rem 0.5rem;
+    padding: 0.75rem 0.9rem;
+    background: rgba(2, 6, 23, 0.6);
+    border-bottom: 1px solid var(--border, #1e293b);
+  }
+
+  .sbe-col-title {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--heading, #f8fafc);
+  }
+
+  .sbe-col-sub {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    color: var(--muted, #64748b);
+  }
+
+  .sbe-col-list {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.7rem;
+    padding: 0.9rem;
+    flex: 1;
+  }
+
+  /* Nodes */
+  .sbe-node {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+    padding: 0.72rem 0.85rem;
+    border-radius: 8px;
+    background: #090f1a;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+  }
+
+  .sbe-node.is-active {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.08);
+    box-shadow: 0 0 14px -4px rgba(56, 189, 248, 0.35);
+  }
+
+  .sbe-node.is-bypass {
+    border-color: #10b981;
+    background: rgba(16, 185, 129, 0.1);
+    box-shadow: 0 0 14px -4px rgba(16, 185, 129, 0.4);
+  }
+
+  .sbe-node.is-warn {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.1);
+  }
+
+  .sbe-node.is-fail {
+    border-color: #ef4444;
+    background: rgba(239, 68, 68, 0.12);
+  }
+
+  .sbe-node-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.3rem 0.5rem;
+    min-width: 0;
+  }
+
+  .sbe-node-name {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.8rem;
+    font-weight: 650;
+    color: var(--heading, #f8fafc);
+    line-height: 1.3;
+  }
+
+  .sbe-node-sub {
+    font-size: 0.71rem;
+    line-height: 1.42;
+    color: var(--muted, #94a3b8);
+    overflow-wrap: break-word;
+  }
+
+  .sbe-addr {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.64rem;
+    color: var(--muted, #64748b);
+  }
+
+  .sbe-badge {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.63rem;
+    font-weight: 600;
+    padding: 0.14rem 0.45rem;
+    border-radius: 5px;
+    background: rgba(56, 189, 248, 0.12);
+    color: var(--accent, #38bdf8);
+    white-space: nowrap;
+  }
+
+  .sbe-node.is-fail .sbe-badge {
+    background: rgba(239, 68, 68, 0.2);
+    color: #fca5a5;
+  }
+
+  .sbe-node.is-warn .sbe-badge {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fde68a;
+  }
+
+  /* Mask ROM Chiplets */
+  .sbe-chip-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+  }
+
+  .sbe-mini-chip {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    text-align: center;
+    padding: 0.38rem 0.5rem;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    color: var(--fg, #cbd5e1);
+    overflow-wrap: break-word;
+  }
+
+  .sbe-mini-chip.is-active {
+    border-color: #38bdf8;
+    color: #e0f2fe;
+    background: rgba(56, 189, 248, 0.14);
+  }
+
+  .sbe-mini-chip.is-fail {
+    border-color: #ef4444;
+    color: #fecaca;
+    background: rgba(239, 68, 68, 0.18);
+  }
+
+  .sbe-mini-chip.is-warn {
+    border-color: #f59e0b;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.18);
+  }
+
+  /* AES Engine & Switches */
+  .sbe-aes-node {
+    gap: 0.6rem;
+    padding: 0.85rem 0.95rem;
+  }
+
+  .sbe-isolation-bar {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.65rem;
+    line-height: 1.4;
+    padding: 0.4rem 0.6rem;
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.08);
+    border: 1px dashed rgba(245, 158, 11, 0.35);
+    color: #fcd34d;
+    text-align: center;
+  }
+
+  .sbe-isolation-bar.is-warn {
+    background: rgba(245, 158, 11, 0.22);
+    border-style: solid;
+    border-color: #f59e0b;
+  }
+
+  .sbe-sw-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 7px;
+    background: #050911;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    min-width: 0;
+  }
+
+  .sbe-sw-card[data-tone='active'] {
+    border-color: rgba(52, 211, 153, 0.5);
+    background: rgba(16, 185, 129, 0.07);
+  }
+
+  .sbe-sw-card[data-tone='locked'] {
+    border-color: rgba(248, 113, 113, 0.32);
+  }
+
+  .sbe-sw-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    min-width: 0;
+  }
+
+  .sbe-sw-title {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--heading, #f8fafc);
+  }
+
+  .sbe-key-tag {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.64rem;
+    font-weight: 700;
+    padding: 0.08rem 0.38rem;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent, #38bdf8);
+  }
+
+  .sbe-sw-state {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.64rem;
+    font-weight: 600;
+    color: var(--muted, #94a3b8);
+  }
+
+  .sbe-sw-card[data-tone='active'] .sbe-sw-state {
+    color: #34d399;
+  }
+
+  .sbe-sw-card[data-tone='locked'] .sbe-sw-state {
+    color: #f87171;
+  }
+
+  .sbe-sw-svg {
+    width: 86px;
+    height: 28px;
+    flex-shrink: 0;
+    overflow: visible;
+  }
+
+  .sbe-sw-wire {
+    stroke: #64748b;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+  }
+
+  .sbe-sw-dot {
+    fill: #94a3b8;
+  }
+
+  .sbe-sw-blade {
+    stroke: #34d399;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    transition: all 0.25s ease;
+  }
+
+  .sbe-sw-card[data-tone='locked'] .sbe-sw-blade {
+    stroke: #f87171;
+  }
+
+  .sbe-sw-card[data-tone='locked'] .sbe-sw-out {
+    stroke-dasharray: 3 3;
+    stroke: #475569;
+  }
+
+  .sbe-aes-op {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    line-height: 1.4;
+    color: var(--accent, #38bdf8);
+    text-align: center;
+    padding: 0.42rem 0.55rem;
+    border-radius: 6px;
+    background: rgba(2, 6, 23, 0.7);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    overflow-wrap: break-word;
+  }
+
+  /* Halt Sinks */
+  .sbe-divider-label {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.64rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted, #64748b);
+    margin-top: 0.35rem;
+  }
+
+  .sbe-sink {
+    border-style: dashed;
+    opacity: 0.75;
+  }
+
+  .sbe-sink.is-fail,
+  .sbe-sink.is-warn {
+    border-style: solid;
+    opacity: 1;
+  }
+
+  /* Connectors between columns */
+  .sbe-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sbe-link-svg {
+    width: 32px;
+    height: 96px;
+  }
+
+  .sbe-link-line {
+    fill: none;
+    stroke: rgba(148, 163, 184, 0.2);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+  }
+
+  .sbe-link-head {
+    fill: rgba(148, 163, 184, 0.25);
+  }
+
+  .sbe-link[data-tone='cyan'] .sbe-link-line {
+    stroke: #38bdf8;
+    stroke-dasharray: 5 3;
+    animation: sbe-flow 0.8s linear infinite;
+  }
+  .sbe-link[data-tone='cyan'] .sbe-link-head {
+    fill: #38bdf8;
+  }
+
+  .sbe-link[data-tone='green'] .sbe-link-line {
+    stroke: #34d399;
+    stroke-dasharray: 5 3;
+    animation: sbe-flow 0.7s linear infinite;
+  }
+  .sbe-link[data-tone='green'] .sbe-link-head {
+    fill: #34d399;
+  }
+
+  .sbe-link[data-tone='amber'] .sbe-link-line {
+    stroke: #fbbf24;
+    stroke-dasharray: 5 3;
+    animation: sbe-flow 0.8s linear infinite;
+  }
+  .sbe-link[data-tone='amber'] .sbe-link-head {
+    fill: #fbbf24;
+  }
+
+  .sbe-link[data-tone='red'] .sbe-link-line {
+    stroke: #f87171;
+    stroke-dasharray: 5 3;
+    animation: sbe-flow 0.65s linear infinite;
+  }
+  .sbe-link[data-tone='red'] .sbe-link-head {
+    fill: #f87171;
+  }
+
+  @keyframes sbe-flow {
+    to {
+      stroke-dashoffset: -16;
+    }
+  }
+
+  /* Single-Line Status Bar */
+  .sbe-status {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.9rem 1.2rem;
+    background: var(--surface-2, #0f172a);
+    border-top: 1px solid var(--border, #1e293b);
+    border-bottom: 1px solid var(--border, #1e293b);
+  }
+
+  .sbe-status-badge {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.26rem 0.6rem;
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.15);
+    color: var(--accent, #38bdf8);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .sbe-status[data-tone='bypass'] .sbe-status-badge {
+    background: rgba(16, 185, 129, 0.18);
+    color: #34d399;
+    border-color: rgba(16, 185, 129, 0.45);
+  }
+
+  .sbe-status[data-tone='warn'] .sbe-status-badge {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+
+  .sbe-status[data-tone='fail'] .sbe-status-badge {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.5);
+  }
+
+  .sbe-status-text {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--fg, #cbd5e1);
+  }
+
+  /* Fault Pills */
+  .sbe-faults {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.8rem 1.2rem;
+    background: rgba(2, 6, 23, 0.65);
+  }
+
+  .sbe-faults-label {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.72rem;
+    color: var(--muted, #64748b);
+    margin-right: 0.25rem;
+  }
+
+  .sbe-pill {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.71rem;
+    padding: 0.36rem 0.68rem;
+    border-radius: 6px;
+    border: 1px solid var(--border, #1e293b);
+    background: rgba(15, 23, 42, 0.8);
+    color: var(--muted, #94a3b8);
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .sbe-pill:hover {
+    color: #fde68a;
+    border-color: rgba(245, 158, 11, 0.5);
+  }
+
+  .sbe-pill.is-active {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: #ef4444;
+    color: #fecaca;
+  }
+
+  .sbe-pill-reset {
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.1);
+  }
+
+  .sbe-caption {
+    max-width: 700px;
+    margin: 0.55rem auto 0;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--muted, #94a3b8);
+  }
+
+  @media (max-width: 860px) {
+    .sbe-board {
+      grid-template-columns: 1fr;
+      gap: 0.5rem;
+    }
+    .sbe-link {
+      display: none;
+    }
+    .sbe-status {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.35rem;
+    }
+  }
+</style>

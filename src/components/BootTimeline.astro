@@ -1,0 +1,586 @@
+---
+// BootTimeline — interactive 3m 38s (218-second) cold-boot timeline and
+// console monitor for the Apple TV 3 Linux bringup.
+//
+// Shows the proportional duration of each phase (9s NAND boot, 95s etasonATV
+// untether, 108s pin+mlock+sleep retry, and 6s stage1 -> Linux 6.12 SSH) with
+// a hardware state card and terminal output for each step.
+
+interface Props {
+  initialPhase?: number;
+  caption?: string;
+}
+
+const {
+  initialPhase = 3,
+  caption = 'Click any phase on the 3m 38s timeline to inspect the hardware state and console output from cold power-on to an active Linux 6.12 SSH prompt.',
+} = Astro.props;
+---
+
+<figure class="btl-fig bleed-wide" data-initial-phase={initialPhase}>
+  <div class="btl-card">
+    <!-- Top Header + Proportional Timeline Bar -->
+    <div class="btl-header">
+      <div class="btl-top-row">
+        <div class="btl-title-wrap">
+          <span class="btl-title">Cold Power-On to SSH Prompt</span>
+          <span class="btl-total-badge">Total: 3m 38s (218s)</span>
+        </div>
+
+        <div class="btl-nav">
+          <button type="button" class="btl-nav-btn" data-action="prev" aria-label="Previous phase">◀</button>
+          <button type="button" class="btl-nav-btn" data-action="next" aria-label="Next phase">▶</button>
+        </div>
+      </div>
+
+      <!-- Proportional Segmented Timeline Bar -->
+      <div class="btl-bar" role="tablist" aria-label="Boot Timeline Phases">
+        <button
+          type="button"
+          class="btl-seg btl-seg-0"
+          role="tab"
+          data-phase="0"
+          aria-selected="false"
+        >
+          <span class="btl-seg-time">0:00 – 0:09</span>
+          <span class="btl-seg-name">1. NAND Boot (9s)</span>
+        </button>
+
+        <button
+          type="button"
+          class="btl-seg btl-seg-1"
+          role="tab"
+          data-phase="1"
+          aria-selected="false"
+        >
+          <span class="btl-seg-time">0:09 – 1:44</span>
+          <span class="btl-seg-name">2. etasonATV Untether (95s)</span>
+        </button>
+
+        <button
+          type="button"
+          class="btl-seg btl-seg-2"
+          role="tab"
+          data-phase="2"
+          aria-selected="false"
+        >
+          <span class="btl-seg-time">1:44 – 3:32</span>
+          <span class="btl-seg-name">3. pin (mlock) + Sleep (108s)</span>
+        </button>
+
+        <button
+          type="button"
+          class="btl-seg btl-seg-3 is-active"
+          role="tab"
+          data-phase="3"
+          aria-selected="true"
+        >
+          <span class="btl-seg-time">3:32 – 3:38</span>
+          <span class="btl-seg-name">4. Linux 6.12 ⚡ (6s)</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Main 2-Column Body: Hardware State Snapshot + Console Output -->
+    <div class="btl-body" data-phase-tone="boot">
+      <!-- Left: Hardware State Metrics -->
+      <div class="btl-metrics">
+        <div class="btl-metric">
+          <span class="btl-metric-k">Active Stage</span>
+          <span class="btl-metric-v" data-role="m-stage">stage1 → Mainline Linux 6.12</span>
+        </div>
+        <div class="btl-metric">
+          <span class="btl-metric-k">CPU &amp; Privilege</span>
+          <span class="btl-metric-v" data-role="m-cpu">Bare-Metal → Kernel (ARMv7)</span>
+        </div>
+        <div class="btl-metric">
+          <span class="btl-metric-k">512 MB DRAM</span>
+          <span class="btl-metric-v" data-role="m-ram">484 MB Free (Alpine RootFS in RAM)</span>
+        </div>
+        <div class="btl-metric">
+          <span class="btl-metric-k">Display &amp; I/O</span>
+          <span class="btl-metric-v" data-role="m-io">720p HDMI Console · SSH Active</span>
+        </div>
+      </div>
+
+      <!-- Right: Simulated Console / Terminal Window -->
+      <div class="btl-term">
+        <div class="btl-term-bar">
+          <div class="btl-term-dots" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <span class="btl-term-title" data-role="term-title">ssh root@apple-tv (3:32 – 3:38)</span>
+        </div>
+        <pre class="btl-term-code"><code data-role="term-code"></code></pre>
+      </div>
+    </div>
+
+    <!-- Bottom Single-Line Summary -->
+    <div class="btl-footer" data-role="footer" data-tone="boot">
+      <span class="btl-footer-badge" data-role="footer-badge">3:32 – 3:38 · 6 SECONDS</span>
+      <p class="btl-footer-text" data-role="footer-text">
+        RTC alarm wakes the A5 into stage1, which scans physical RAM, reassembles Linux at 0x9f600000, copies it to 0x80000000, seeds entropy in 70 ms, and opens SSH.
+      </p>
+    </div>
+  </div>
+
+  {caption && <figcaption class="btl-caption">{caption}</figcaption>}
+</figure>
+
+<script>
+  interface PhaseSpec {
+    tone: 'normal' | 'boot';
+    badge: string;
+    stage: string;
+    cpu: string;
+    ram: string;
+    io: string;
+    termTitle: string;
+    termLines: string[];
+    summary: string;
+  }
+
+  const PHASES: PhaseSpec[] = [
+    // Phase 0: 0:00 - 0:09
+    {
+      tone: 'normal',
+      badge: '0:00 – 0:09 · 9 SECONDS',
+      stage: 'SecureROM → LLB → iBoot → tvOS XNU',
+      cpu: 'Signed Apple Boot Chain (GID & UID Locked)',
+      ram: '501 MB Managed by XNU · 10.6 MB Framebuffer',
+      io: 'Apple Logo on HDMI · Micro-USB Unplugged',
+      termTitle: 'Apple A5 Boot Chain (0:00 – 0:09)',
+      termLines: [
+        '[00:00.0] SecureROM: RSA-2048 OK, GID decrypted LLB -> Lock GID',
+        '[00:01.8] LLB: 512 MB DRAM online @ 0x80000000, UID unwrapped iBoot',
+        '[00:04.2] iBoot: auto-boot="true", VBUS=0V, APTicket SHA-1 OK -> Lock UID',
+        '[00:08.9] XNU: Darwin Kernel Version 14.0.0 (tvOS 7.9 / J33iAP) booted',
+      ],
+      summary:
+        'Unmodified SecureROM, LLB, and iBoot verify every cryptographic signature from NAND and launch the signed tvOS XNU kernel.',
+    },
+
+    // Phase 1: 0:09 - 1:44
+    {
+      tone: 'normal',
+      badge: '0:09 – 1:44 · 95 SECONDS',
+      stage: 'rtbuddyd Hijack → etasonATV Untether',
+      cpu: 'Single-Core Cortex-A9 Exploiting XNU → tfp0',
+      ram: 'Kernel Memory Patched · Sandbox Disabled',
+      io: 'Launching /Library/LaunchDaemons/linuxboot.sh',
+      termTitle: 'tvOS Userland Untether (0:09 – 1:44)',
+      termLines: [
+        '[00:09.1] launchd: starting /usr/libexec/rtbuddyd --early-boot',
+        '[00:12.4] etasonATV: running kernel exploit on single-core A5 (~95s)...',
+        '[01:43.2] etasonATV: kernel patches applied, task_for_pid(0) [tfp0] enabled!',
+        '[01:44.0] launchd: starting /Library/LaunchDaemons/linuxboot.sh',
+      ],
+      summary:
+        'Nine seconds into userland boot, etasonATV hijacks rtbuddyd, spends ~95 seconds exploiting XNU on the single-core A5 to enable tfp0, and starts linuxboot.sh.',
+    },
+
+    // Phase 2: 1:44 - 3:32
+    {
+      tone: 'normal',
+      badge: '1:44 – 3:32 · 108 SECONDS',
+      stage: 'pin (mlock) + kloader (stage1) + Deep Sleep',
+      cpu: 'Userland mlock() + tfp0 Resume Pointer Patch',
+      ram: '1,200×4KB Chunks Wired · stage1 @ 0x9f000000',
+      io: '2s RTC Alarm Armed · DRAM Entering Self-Refresh',
+      termTitle: 'linuxboot.sh Staging (1:44 – 3:32)',
+      termLines: [
+        '[01:46.5] pin: allocated 16 MB, wired 1,200 x 4KB Linux records w/ mlock()',
+        '[02:58.0] kloader: wrote 1,168-byte stage1 @ 0x9f000000, patched arm_init_tramp',
+        '[03:22.0] pmset: first sleep request ignored by tvOS; retrying in 8s...',
+        '[03:30.0] IOPMSchedulePowerEvent: +2s RTC wake armed -> entering deep sleep',
+      ],
+      summary:
+        'pin locks all 1,200 4 KB Linux chunks into physical RAM with mlock(), kloader stages the 1,168-byte stage1 trampoline at 0x9f000000, and tvOS enters deep sleep.',
+    },
+
+    // Phase 3: 3:32 - 3:38
+    {
+      tone: 'boot',
+      badge: '3:32 – 3:38 · 6 SECONDS ⚡',
+      stage: 'stage1 Reassembly → Mainline Linux 6.12',
+      cpu: 'Warm Wake (MMU Off) → Linux 6.12 (ARMv7)',
+      ram: '>480 MB Free of 512 MB (No SD/NAND Wear)',
+      io: '720p HDMI Console · 70ms Entropy · SSH Ready',
+      termTitle: 'ssh root@apple-tv (3:32 – 3:38)',
+      termLines: [
+        '[03:32.1] stage1: warm wake @ 0x9f000000, 1,200 chunks reassembled @ 0x9f600000',
+        '[03:33.0] Linux version 6.12.0-apple-a5 (armv7l) #1 PREEMPT (Apple TV 3 J33iAP)',
+        '[03:36.4] jitter-rng: seeded kernel entropy pool in 70 ms -> sshd listening',
+        'apple-tv:~# free -m   # total: 502 MB, used: 18 MB, free: 484 MB 🐧',
+      ],
+      summary:
+        'RTC wakes the CPU into stage1 (skipping NAND checks), which scans RAM, reassembles Linux at 0x9f600000, moves it to 0x80000000, and boots Mainline Linux 6.12 into SSH.',
+    },
+  ];
+
+  function initTimeline(fig: HTMLElement) {
+    if (fig.dataset.ready === '1') return;
+    fig.dataset.ready = '1';
+
+    let idx = Number(fig.dataset.initialPhase ?? 3);
+
+    const segs = Array.from(fig.querySelectorAll<HTMLButtonElement>('.btl-seg'));
+    const prevBtn = fig.querySelector<HTMLButtonElement>('[data-action="prev"]')!;
+    const nextBtn = fig.querySelector<HTMLButtonElement>('[data-action="next"]')!;
+    const bodyEl = fig.querySelector<HTMLElement>('.btl-body')!;
+    const footerEl = fig.querySelector<HTMLElement>('[data-role="footer"]')!;
+
+    const setText = (role: string, val: string) => {
+      const el = fig.querySelector<HTMLElement>(`[data-role="${role}"]`);
+      if (el) el.textContent = val;
+    };
+
+    function render() {
+      const p = PHASES[idx];
+      bodyEl.dataset.phaseTone = p.tone;
+      footerEl.dataset.tone = p.tone;
+
+      segs.forEach((s, i) => {
+        const active = i === idx;
+        s.classList.toggle('is-active', active);
+        s.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+
+      prevBtn.disabled = idx === 0;
+      nextBtn.disabled = idx === PHASES.length - 1;
+
+      setText('m-stage', p.stage);
+      setText('m-cpu', p.cpu);
+      setText('m-ram', p.ram);
+      setText('m-io', p.io);
+      setText('term-title', p.termTitle);
+      setText('term-code', p.termLines.join('\n'));
+      setText('footer-badge', p.badge);
+      setText('footer-text', p.summary);
+    }
+
+    segs.forEach((s) => {
+      s.addEventListener('click', () => {
+        idx = Number(s.dataset.phase ?? 0);
+        render();
+      });
+    });
+
+    prevBtn.addEventListener('click', () => {
+      if (idx > 0) {
+        idx -= 1;
+        render();
+      }
+    });
+
+    nextBtn.addEventListener('click', () => {
+      if (idx < PHASES.length - 1) {
+        idx += 1;
+        render();
+      }
+    });
+
+    render();
+  }
+
+  function setup() {
+    document.querySelectorAll<HTMLElement>('.btl-fig').forEach(initTimeline);
+  }
+  setup();
+  document.addEventListener('astro:page-load', setup);
+</script>
+
+<style>
+  .btl-fig {
+    margin: 2.2rem 0;
+  }
+
+  .btl-card {
+    background: var(--surface, #0b111b);
+    border: 1px solid var(--border, #1e293b);
+    border-radius: var(--radius, 10px);
+    overflow: hidden;
+  }
+
+  .btl-header {
+    padding: 1rem 1.25rem;
+    background: var(--surface-2, #0f172a);
+    border-bottom: 1px solid var(--border, #1e293b);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .btl-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .btl-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .btl-title {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--heading, #f8fafc);
+  }
+
+  .btl-total-badge {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    color: var(--accent, #38bdf8);
+  }
+
+  .btl-nav {
+    display: flex;
+    gap: 0.4rem;
+  }
+
+  .btl-nav-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    border: 1px solid var(--border, #1e293b);
+    background: var(--surface, #0b111b);
+    color: var(--fg, #cbd5e1);
+    cursor: pointer;
+    font-size: 0.75rem;
+  }
+
+  .btl-nav-btn:hover:not(:disabled) {
+    border-color: var(--accent, #38bdf8);
+    color: #fff;
+  }
+
+  .btl-nav-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  /* Proportional Segmented Timeline Bar (weighted so 95s & 108s are visibly wider) */
+  .btl-bar {
+    display: grid;
+    grid-template-columns: 0.85fr 1.65fr 1.8fr 1fr;
+    gap: 0.45rem;
+  }
+
+  .btl-seg {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.22rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 8px;
+    border: 1px solid var(--border, #1e293b);
+    background: rgba(15, 23, 42, 0.65);
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+    min-width: 0;
+  }
+
+  .btl-seg:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+  }
+
+  .btl-seg.is-active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: var(--accent, #38bdf8);
+    box-shadow: inset 0 3px 0 0 var(--accent, #38bdf8);
+  }
+
+  .btl-seg-3.is-active {
+    background: rgba(16, 185, 129, 0.15);
+    border-color: #10b981;
+    box-shadow: inset 0 3px 0 0 #10b981;
+  }
+
+  .btl-seg-time {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    font-weight: 600;
+    color: var(--accent, #38bdf8);
+  }
+
+  .btl-seg-3 .btl-seg-time {
+    color: #34d399;
+  }
+
+  .btl-seg-name {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.78rem;
+    font-weight: 650;
+    color: var(--heading, #f8fafc);
+    overflow-wrap: break-word;
+  }
+
+  /* 2-Column Body */
+  .btl-body {
+    display: grid;
+    grid-template-columns: 1fr 1.45fr;
+    gap: 1rem;
+    padding: 1.25rem;
+    background: #070c15;
+    align-items: stretch;
+  }
+
+  .btl-metrics {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.6rem;
+  }
+
+  .btl-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid var(--border, #1e293b);
+  }
+
+  .btl-body[data-phase-tone='boot'] .btl-metric {
+    border-color: rgba(16, 185, 129, 0.3);
+  }
+
+  .btl-metric-k {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.62rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #64748b);
+  }
+
+  .btl-metric-v {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--heading, #f8fafc);
+  }
+
+  /* Terminal Window */
+  .btl-term {
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    background: #030712;
+    border: 1px solid var(--border, #1e293b);
+    overflow: hidden;
+  }
+
+  .btl-term-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.55rem 0.85rem;
+    background: rgba(15, 23, 42, 0.85);
+    border-bottom: 1px solid var(--border, #1e293b);
+  }
+
+  .btl-term-dots {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .btl-term-dots span {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: rgba(148, 163, 184, 0.3);
+  }
+
+  .btl-term-title {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    color: var(--muted, #94a3b8);
+  }
+
+  .btl-term-code {
+    margin: 0;
+    padding: 1rem 1.05rem;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.72rem;
+    line-height: 1.75;
+    color: #cbd5e1;
+    overflow-x: auto;
+    flex: 1;
+    background: transparent;
+    border: 0;
+  }
+
+  .btl-body[data-phase-tone='boot'] .btl-term-code {
+    color: #a7f3d0;
+  }
+
+  /* Footer Summary */
+  .btl-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.9rem 1.25rem;
+    background: var(--surface-2, #0f172a);
+    border-top: 1px solid var(--border, #1e293b);
+  }
+
+  .btl-footer-badge {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.26rem 0.6rem;
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.15);
+    color: var(--accent, #38bdf8);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .btl-footer[data-tone='boot'] .btl-footer-badge {
+    background: rgba(16, 185, 129, 0.18);
+    color: #34d399;
+    border-color: rgba(16, 185, 129, 0.45);
+  }
+
+  .btl-footer-text {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--fg, #cbd5e1);
+  }
+
+  .btl-caption {
+    max-width: 700px;
+    margin: 0.55rem auto 0;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--muted, #94a3b8);
+  }
+
+  @media (max-width: 860px) {
+    .btl-bar {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .btl-body {
+      grid-template-columns: 1fr;
+    }
+    .btl-footer {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.35rem;
+    }
+  }
+</style>

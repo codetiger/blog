@@ -1,0 +1,231 @@
+---
+// RecordLayout — visual replacement for the ASCII 4 KB record diagram in Step 3,
+// illustrating how one 4,096-byte record fits inside a single physical MMU page
+// with a 32-byte self-identifying header + 4,064-byte payload slice.
+---
+
+<figure class="rec-fig bleed-wide">
+  <div class="rec-card">
+    <div class="rec-head">
+      <div class="rec-title-group">
+        <span class="rec-title">4 KB Self-Identifying Record Layout</span>
+        <span class="rec-badge">1 Record = 1 Physical Page (4,096 Bytes)</span>
+      </div>
+      <span class="rec-sub">1,200 records × 4 KB ≈ 4.9 MB total payload</span>
+    </div>
+
+    <div class="rec-layout">
+      <!-- 32-Byte Header Group -->
+      <div class="rec-group rec-group-hdr">
+        <div class="rec-group-label">
+          <span>32-Byte Header</span>
+          <code>offset 0x000..0x01f</code>
+        </div>
+        <div class="rec-hdr-grid">
+          <div class="rec-field">
+            <span class="rec-field-name">Magic</span>
+            <span class="rec-field-meta">Identifies page in raw RAM</span>
+          </div>
+          <div class="rec-field">
+            <span class="rec-field-name">Build ID</span>
+            <span class="rec-field-meta">Rejects stale boot chunks</span>
+          </div>
+          <div class="rec-field">
+            <span class="rec-field-name">Chunk Index</span>
+            <span class="rec-field-meta">Order 0 .. 1,199</span>
+          </div>
+          <div class="rec-field">
+            <span class="rec-field-name">Total + CRC32</span>
+            <span class="rec-field-meta">Verifies slice integrity</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4,064-Byte Data Slice -->
+      <div class="rec-group rec-group-data">
+        <div class="rec-group-label">
+          <span>4,064-Byte Payload Slice</span>
+          <code>offset 0x020..0xfff</code>
+        </div>
+        <div class="rec-data-box">
+          <span class="rec-data-title">Slice of compressed <code>zImage-dtb</code> + Alpine <code>initramfs</code></span>
+          <span class="rec-data-sub">
+            Aligned to 4,096 bytes so the MMU never splits a record across two physical pages
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</figure>
+
+<style>
+  .rec-fig {
+    margin: 2rem 0;
+  }
+
+  .rec-card {
+    background: var(--surface, #0b111b);
+    border: 1px solid var(--border, #1e293b);
+    border-radius: var(--radius, 10px);
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .rec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .rec-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .rec-title {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--heading, #f8fafc);
+  }
+
+  .rec-badge {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    font-weight: 600;
+    padding: 0.16rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    color: var(--accent, #38bdf8);
+  }
+
+  .rec-sub {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    color: var(--muted, #64748b);
+  }
+
+  .rec-layout {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 0.9rem;
+    align-items: stretch;
+  }
+
+  .rec-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 0.9rem 1rem;
+    border-radius: 8px;
+    background: #070c15;
+    border: 1px solid var(--border, #1e293b);
+    min-width: 0;
+  }
+
+  .rec-group-hdr {
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+
+  .rec-group-data {
+    border-color: rgba(16, 185, 129, 0.4);
+  }
+
+  .rec-group-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem;
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.78rem;
+    font-weight: 650;
+    color: var(--heading, #f8fafc);
+  }
+
+  .rec-group-label code {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.65rem;
+    color: var(--muted, #64748b);
+    background: transparent;
+    padding: 0;
+    border: 0;
+  }
+
+  .rec-hdr-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+    flex: 1;
+  }
+
+  .rec-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.55rem 0.68rem;
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.07);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+  }
+
+  .rec-field-name {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--accent, #38bdf8);
+  }
+
+  .rec-field-meta {
+    font-size: 0.68rem;
+    line-height: 1.35;
+    color: var(--muted, #94a3b8);
+  }
+
+  .rec-data-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.4rem;
+    padding: 0.85rem 0.95rem;
+    border-radius: 6px;
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    flex: 1;
+  }
+
+  .rec-data-title {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.82rem;
+    font-weight: 650;
+    color: #d1fae5;
+  }
+
+  .rec-data-title code {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.74rem;
+    color: #34d399;
+    background: transparent;
+    padding: 0;
+    border: 0;
+  }
+
+  .rec-data-sub {
+    font-size: 0.72rem;
+    line-height: 1.45;
+    color: var(--muted, #94a3b8);
+  }
+
+  @media (max-width: 820px) {
+    .rec-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

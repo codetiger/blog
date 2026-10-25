@@ -1,0 +1,168 @@
+---
+title: "Booting Mainline Linux 6.12 on a 13-Year-Old Apple TV 3"
+date: 2026-10-25T10:00:00.000Z
+slug: "booting-mainline-linux-6-12-on-a-13-year-old-apple-tv-3"
+excerpt: "An Apple TV 3 won't boot unsigned code from flash, and checkm8 needs a USB host on every reboot. Instead, I let tvOS boot from NAND, wire 1,200 4 KB chunks of Linux into userland RAM with mlock, and hijack the sleep/wake resume vector to jump into mainline Linux 6.12."
+tags: ["Linux", "Apple TV", "hacking", "electronics", "home"]
+featureImage: "/blog/assets/images/2026/10/linux-on-appletv-hero.png"
+draft: false
+---
+import SecureBootExplorer from '../../components/SecureBootExplorer.astro';
+import DramAddressMap from '../../components/DramAddressMap.astro';
+import RecordLayout from '../../components/RecordLayout.astro';
+import AtvRamBootSim from '../../components/AtvRamBootSim.astro';
+import BootTimeline from '../../components/BootTimeline.astro';
+
+## Why?
+I bought this cute device (an Apple TV 3rd generation Revision A) in 2013, and stopped using it after 4 years. Since 2018, it's been lying in my cupboard like a black box. I can't use it anymore, as tvOS is outdated and even the Apple TV app doesn't work as expected. So I decided to leave it alone, but every time I try to discard some of my old electronics from my cupboard, this one survived. I always felt some day I could install pure Linux and make it my home server. Today my home server is a noisy fan-cooled Raspberry Pi 4, that takes care of ad filtering, DNS restrictions for my family, and some [electricity usage metrics collection with dashboards](/blog/powertiger-monitoring-energy-consumption-with-better-granularity/). The Raspberry Pi is not lacking in any way, but I wanted to replace it before it breaks. It's been running for 4 years straight 24/7 and I can expect its graceful death any day, or at least the memory card would die. Apple TV with pure Linux would make a great-looking home server, as it cleans up a lot of things. I've been trying to break Apple's security to install pure Linux a couple of times a year since 2018, and for years I always learnt something new and failed. Each time, I did proceed a small step further; while it didn't make much sense toward the goal at the time, it gave me great learning—and on this attempt, all those pieces finally came together and it worked. So I thought of documenting everything that I learnt and how I got it running.
+
+If you've never tried booting your computer with your own operating system, you should try. It's fun, especially if you want to learn how modern operating systems work. Otherwise, ignore my suggestion and save your sanity. 
+
+## What's the device made of?
+
+### Key Specifications & Identification
+* Processor: 32nm Single-core Apple A5 chip `S5L8947X` with integrated FPU
+* Memory: DRAM 512 MB + (1 MB L2 + 64kB L1) SRAM
+* GPU: Dual-core PowerVR SGX543MP2
+* Storage: 8 GB
+* Model Number: A1469
+* Board ID: J33iAP
+* Connectivity: HDMI (up to 1080p), 10/100BASE-T Ethernet, Optical audio (TOSLINK), Micro-USB (for service/restore), Wi-Fi (802.11a/b/g/n), and Bluetooth (for Apple wireless keyboards)
+* Software Support: Apple TV Software 5.0 to 7.9 (based on iOS 8.4.6). Apple only started calling it "tvOS" from the Apple TV 4 onwards, but I'll call it tvOS here for simplicity.
+
+Apple long back deprecated the software system for this box and turned it into e-waste or a paperweight. Looking at the spec, you might think it's a pretty slow device and even the latest Raspberry Pis are orders of magnitude faster. But to me it's just enough for my tasks as my home server, and I hate to see CPU cycles and bytes wasted. And it only uses a couple of watts of power. 
+
+My ultimate goal was to install pure Linux directly from storage without any tvOS. After many attempts, this 13-year-old box still refused to let me boot from storage. So I took a different route: I let tvOS boot as usual, and then used it as a bootloader to load Linux into RAM.
+
+## How the boot sequence works?
+On a normal PC or a Raspberry Pi, booting is a simple 3-step handoff. The firmware checks the hardware and finds a bootable drive, the bootloader loads the kernel into RAM, and the OS kernel takes over. Each stage runs the next without checking who wrote it. Apple does this very differently: every stage is encrypted, and the previous stage verifies its signature before running it.
+
+### Stage 0 - SecureROM - The Firmware:
+SecureROM is read-only memory baked into the A5 chip at the factory, so no software update can touch it. At power-on, the CPU starts running it from `0x00000000` (mapped to SRAM at `0x34000000`). The external 512 MB RAM isn't initialized yet, so SecureROM runs inside the 1 MB of SRAM on the chip.
+
+Simple as that sounds, here is the twist.
+
+The ROM holds Apple's RSA-2048 public key to check the signature of the next bootloader. It also has a 256-bit AES key called the `GID` (Group ID), which is shared across all A5 chips of the same model. SecureROM uses the `GID` to decrypt the `KBAG` (keybag) inside `.img3` firmware files and get the actual firmware encryption keys. The `GID` is burned directly into the chip's Hardware AES Engine:
+
+* **The CPU can't read the key:** The `GID` is wired into the AES engine's internal circuitry, so software running on the CPU can never read or dump the key bytes.
+* **Encrypted in, plaintext out:** SecureROM feeds the encrypted `KBAG` into the AES engine's registers, the hardware unlocks it internally using the `GID`, and writes the decrypted key out to memory.
+* **Disabled before handoff:** As soon as SecureROM finishes decrypting the next stage, it flips a one-way hardware bit on the AES engine that disconnects the `GID` until the next reboot.
+
+Once the Low-Level Bootloader (`LLB`) is decrypted and verified, SecureROM jumps to it. If `LLB` is missing, altered, or unsigned, SecureROM stops the boot and drops the device into USB DFU mode.
+
+### Stage 1 - LLB (Low-Level Bootloader):
+`LLB` lives on the first boot blocks of the NAND flash storage. This brings up an obvious question: if SecureROM already turned off the `GID` key, how does `LLB` decrypt the next stage (`iBoot`)?
+
+The AES engine actually has a second hardware key called the `UID` (Unique ID), which is unique to each individual chip. SecureROM only disables the shared `GID` key before exiting, leaving the `UID` key active for `LLB`. Since `LLB` can't use the `GID` at boot time, the work happens earlier during a firmware restore: the restore process unlocks `iBoot`'s keys and re-encrypts them with a key derived from this chip's `UID` before writing them to flash. On boot, `LLB` uses the AES engine and the `UID` key to unwrap `iBoot`'s key, decrypts `iBoot` into RAM, and checks its SHA-1 hash against the Apple-signed `APTicket` before jumping to it.
+
+If you are lost, that's totally fine—it took me a few weeks to understand what was happening. Despite LLMs explaining it repeatedly, it was very hard for me to digest this step.  
+
+### Stage 2 - iBoot (Main Bootloader):
+`LLB` sets up the external RAM and jumps to `iBoot`, the main bootloader that initializes the rest of the hardware and loads the kernel.
+Just like `LLB` did, `iBoot` uses the AES engine and the device's `UID` key to unwrap the keys for the DeviceTree (the hardware layout) and the XNU kernelcache on flash. It decrypts both into RAM and checks their SHA-1 hashes against the `APTicket`.
+If any check fails, `iBoot` stops and drops the Apple TV into Recovery Mode, asking you to connect it to iTunes or Finder over USB. If the checks pass, `iBoot` locks out the `UID` key in the AES engine so the OS can't read the hardware keys, clears sensitive memory, and jumps to the XNU kernel.
+
+### Stage 3 - Kernel (Operating System):
+At this point the operating system takes over and does the rest of the setup. 
+
+Until this point, you can't change a bit of anything as it would break the boot chain. This is multiple layers of encryption over and over at each stage with hardware-stored encryption keys. 
+
+<SecureBootExplorer
+  initialStage={1}
+  caption="Step through each stage of the Apple A5 (S5L8947X) boot chain to see how the GID and UID hardware latches inside the AES engine unlock and disconnect, or trigger a fault below to see where the silicon stops unsigned code."
+/>
+
+## Why is it impossible to make it boot Linux directly from storage?
+
+### Security baked into the chip: Mask ROM cannot be patched at rest
+SecureROM is read-only silicon, so there is no way to patch it at power-on. To boot Linux directly from NAND, SecureROM would have to accept an unsigned or patched `LLB`. Older chips like the iPhone 3GS had parser bugs in how SecureROM read `IMG3` headers from NAND (like `24Kpwn` and `alloc8`), which made untethered bootrom exploits possible. Apple fixed those bugs before the A5, and without Apple's private RSA key, any change to the boot blocks on NAND drops the chip straight into DFU mode.
+
+### Why `checkm8` can't boot from storage
+When `checkm8` came out in 2019 as an unpatchable SecureROM exploit for A5 to A11 chips, I thought it would finally let me unlock this box. However, `checkm8` can't boot anything from internal storage on its own.
+`checkm8` is a bug in SecureROM's USB DFU code, not the NAND boot path. To trigger it, the device has to be in DFU mode while another computer sends malformed USB packets to hit a use-after-free bug in SRAM and run unsigned code in memory.
+Because that exploit only lives in volatile SRAM, it disappears the moment the power cuts or the box reboots. It cannot patch the read-only SecureROM or disable NAND signature checks.
+That makes `checkm8` a tethered exploit. Every time the power flickers or the box restarts, the Apple TV stays stuck in DFU mode until another computer connects over USB, runs the exploit, and sends the bootloader and kernel over the wire. If my home server needs a second computer attached just to boot, it defeats the whole point.
+
+### The proprietary NAND storage 
+Even if we wanted Linux to use the 8 GB internal storage as its root filesystem (`/`), it isn't a standard eMMC or SD card block device like on a Raspberry Pi.
+Instead, the flash sits behind Apple's proprietary Flash Memory Interface (`AppleIOPFMI`), which runs closed firmware and uses a custom Flash Translation Layer (`AppleSwissPPNFTL`).
+Mainline Linux has no driver for this A5 NAND stack. If you write raw NAND pages without the FTL metadata, you corrupt the storage and brick the boot chain.
+
+## Hardware workarounds I considered and rejected
+
+The boot stages didn't let me get past the security to boot my code on the device. So I tried looking at hardware options. None of those made sense for my purpose as a home server.
+
+### Option A: External modchip + IR blaster
+We can make use of a stable microcontroller like a Raspberry Pi Pico running `checkm8-a5` connected to the Micro-USB port and leave it there. It can fire the exploit each time the Apple TV boots. To get the box into DFU mode without touching it, you can use the IR receiver. The Apple TV 3 decodes remote signals on a separate microcontroller. Send the `Menu + Down` and `Menu + Play` IR sequence and the TI chip pulls the A5's reset and DFU lines, even if the A5 has hung.
+It always worked, but I had to rule it out for one reason: a microcontroller hanging off the back and an IR LED in front ruins the clean black box I wanted.
+
+### Option B: Voltage or clock glitching (hardware fault injection)
+This is one of the most interesting hacks for me as a hardware enthusiast. Using an external microcontroller to trigger a glitch in power exactly when the CPU is running an instruction can make the CPU misbehave. It can be used to make a `==` check instruction work like a `!=`, which is fascinating. I've previously tried this using a Raspberry Pi Pico MCU on another piece of hardware to break the security and I was able to succeed randomly once in 10 attempts. This was an experimental attempt on a known device with an existing flaw. But for the Apple TV, everything is packed into a single chip and there is not much space to even trace the lines on the PCB. 
+
+For the Apple TV, this sounds impossible given my skill level in such things. I'll need an oscilloscope to understand the sequence of instructions and then spot the target instruction. Given the binary is encrypted, and some stages are not even readable, it becomes a few months of work. And this is going to be a huge investment for what I want to do. 
+
+## Booting Linux from RAM with tvOS as the bootloader
+SecureROM boots Apple's signed `LLB -> iBoot -> tvOS kernel` chain from storage and nothing else, so I let it. I stopped fighting the boot chain at power-on. Instead, tvOS boots from NAND just as Apple intended, and as soon as it comes up, I use it to load Linux into RAM and kick tvOS out.
+
+### Step 1: The untethered jailbreak
+I left tvOS on the NAND untouched, so SecureROM, `LLB`, and `iBoot` verify every signature and launch the XNU kernel on each cold boot as usual.
+
+About 9 seconds into userland boot, `launchd` runs `rtbuddyd --early-boot`, and `etasonATV`'s untethered jailbreak hijacks that process. On this single-core A5 chip, the untether takes about 95 seconds to exploit the XNU kernel and disable its protections. It enables `tfp0` (`task_for_pid(0)`), which lets userland tools read and write kernel memory, and then starts the daemons in `/Library/LaunchDaemons`. My boot script, `linuxboot.sh`, sits in that folder and runs from there.
+
+Two small traps made this really frustrating to debug on a headless box:
+* **Broken `auto-boot` NVRAM flag:** When jailbreaking with `Blackb0x`, it sets `nvram auto-boot=1`. However, `iBoot` on this device expects the string `true`. With `auto-boot=1`, every reboot or power cut caused `iBoot` to halt and drop straight into Recovery Mode waiting for iTunes. Setting `nvram auto-boot=true` fixed it.
+* **USB VBUS detection:** The Micro-USB cable *has* to stay unplugged. If `iBoot` detects voltage on the USB VBUS pin during boot, it pauses the normal boot path expecting a host computer. For a standalone home server, pulling the USB cable out was the final piece to make cold boots work reliably.
+
+### Step 2: Why `kloader` crashes on a 7 MB Linux image
+On 32-bit Apple devices, the classic way to boot a custom kernel from inside a jailbroken OS is `kloader`. It uses `tfp0` to copy a raw binary image into physical RAM at `0x9f000000`, patches the kernel's sleep/wake resume pointer so the CPU will jump to `0x9f000000` on wake, and puts the device to sleep.
+
+My first attempt was to bundle the Linux kernel and `initramfs` into a single image (~7 MB, later compressed to ~4.9 MB) and pass it straight to `kloader`. Each time I tried, the Apple TV either panicked right away with `kernel abort type 4` or woke up with a corrupted image (`CRC ERR!`).
+
+Running `sysctl hw.memsize` showed why. The Apple TV 3 has 512 MB of physical RAM mapped from `0x80000000` to `0xa0000000`, but XNU only manages `0x1f570000` bytes (~501 MB), ending at `0x9f570000`. The remaining ~11 MB at the top is reserved for the display framebuffer and hardware:
+
+<DramAddressMap />
+
+From `0x9f000000`, there is only 5.4 MB of space before hitting XNU's ceiling at `0x9f570000`, and XNU keeps its live kernel page tables at the top of that range. Writing my Linux image to `0x9f000000` overwrote those page tables before tvOS could even go to sleep.
+
+### Step 3: Locking Linux into RAM (`pin` + 4 KB records)
+Since I couldn't push a large contiguous image through `kloader`, I had to store the Linux payload somewhere else in RAM where XNU had plenty of room: normal userland memory.
+
+Userland memory has a catch. When a process allocates a few megabytes of RAM, the pages look contiguous in virtual memory, but the MMU scatters them across random 4 KB physical pages in DRAM. When the CPU wakes from sleep with the MMU off, virtual addresses are gone. A bare-metal loader only sees raw physical RAM and doesn't know which 4 KB pages belong to Linux or what order they go in.
+
+To get around this, I split my compressed ~4.9 MB bundle (`zImage-dtb` and Alpine `initramfs`) into about 1,200 chunks of 4 KB each. Because each record is 4 KB, it fits inside a single physical page and never crosses a page boundary. Each record starts with a 32-byte header so the loader can find and verify it anywhere in physical RAM:
+
+<RecordLayout />
+
+At first, I tried reading those 1,200 chunks into the tvOS file cache right before sleep. That failed on cold boots because XNU places sequentially read files on an inactive queue and reclaims those pages before sleep finishes, leaving missing chunks on wake.
+
+To keep those pages in RAM, I wrote `pin`, a 232-byte ARMv7 binary in assembly that calls XNU syscalls directly. It allocates 16 MB of userland memory (more than enough for the ~4.9 MB of records, which kept the assembly constants simple), reads all 1,200 records into 4 KB slots, and calls `mlock` on the buffer. `mlock` wires the physical pages in RAM so XNU can't evict them, and `pin` stays running while the system goes to sleep.
+
+### Step 4: Hijacking the sleep/wake cycle (`stage1` trampoline -> RAM boot)
+With all 1,200 records wired in RAM, `kloader` only has to write a 1,168-byte bare-metal `stage1` stub to `0x9f000000`. At just over 1 KB, `stage1` sits well below XNU's live page tables without corrupting anything. Next, my script schedules a 2-second RTC wake alarm (`IOPMSchedulePowerEvent`) and tells tvOS to enter deep sleep. For some reason, tvOS ignores the first sleep request right after boot, so the script waits and sends a second sleep request 8 seconds later.
+
+When XNU enters deep sleep, the CPU powers down while DRAM stays alive in self-refresh mode. Before sleeping, the kernel saves a resume address (`arm_init_tramp`) so the chip knows where to jump on wake, and `kloader` uses `tfp0` to overwrite that address with `0x9f000000`. Two seconds later, the RTC alarm fires. **On a warm wake from sleep, SecureROM starts the CPU with the MMU off and skips the NAND signature checks.** It treats the wake as a normal XNU resume and jumps straight to `stage1` at `0x9f000000`, while all 1,200 `mlock`-wired pages are still sitting in DRAM.
+
+`stage1` starts on bare metal with the MMU and caches off:
+1. **Hardware watchdog:** It starts a 120-second hardware watchdog timer first. If anything hangs during reassembly or boot, the Apple TV resets and tries again.
+2. **Physical RAM scan & reassembly:** It scans physical RAM from `0x80000000` to `0x9f570000` for the magic header of the 1,200 records. For each record, it checks the build ID and CRC32, then copies the data slice to its offset at `0x9f600000` (inside the reserved framebuffer memory above XNU's ceiling).
+3. **Hardware init & kernel jump:** Once the ~4.9 MB image is reassembled, `stage1` copies it to the start of DRAM at `0x80000000`, turns on the `PMGR` peripheral clocks, sets up 720p HDMI output, and jumps to mainline Linux 6.12.
+
+<AtvRamBootSim
+  initialStep={2}
+  caption="Step through all five states—from the naive 7 MB kloader crash and unpinned file-cache eviction to mlock page wiring, bare-metal warm-wake RAM scanning, and booting Mainline Linux 6.12."
+/>
+
+### Cold boot to SSH in 3 minutes 38 seconds
+Once `stage1` hands off control, Linux takes 4 to 6 seconds to bring up a console on HDMI and answer SSH over Ethernet. Mainline Linux doesn't have a hardware random number generator driver for the A5, so SSH would normally stall waiting for entropy. I added a small timing-jitter tool that seeds the kernel entropy pool in 70 ms.
+
+From cold power-on to an active SSH prompt, the whole sequence takes about **3 minutes 38 seconds**:
+* **0:00 – 0:09:** SecureROM -> `LLB` -> `iBoot` -> tvOS XNU kernel boots from NAND.
+* **0:09 – 1:44:** `etasonATV` untether exploits the kernel on the single core (~95s), enables `tfp0`, and launches `linuxboot.sh`.
+* **1:44 – 3:32:** `pin` wires the 1,200 4 KB Linux chunks in RAM with `mlock`, `kloader` stages the 1,168-byte `stage1` trampoline at `0x9f000000`, and tvOS enters deep sleep (after the 8s retry) with a 2-second RTC wake alarm.
+* **3:32 – 3:38:** RTC wakes the CPU into `stage1`, which scans RAM, reassembles Linux at `0x9f600000`, moves it to `0x80000000`, lights up HDMI, and boots mainline Linux 6.12 + Alpine `initramfs` into SSH.
+
+<BootTimeline />
+
+Once Linux takes over, all of XNU's memory is freed, and the tiny Alpine root filesystem leaves over 480 MB of the 512 MB RAM free for my services. Because everything runs from RAM, there is no SD card wearing out from constant DNS or metrics writes. My base configs are baked into the `initramfs` image on the tvOS partition, and I can update them before sleep or mount storage over the network when needed. It recovers from power cuts on its own, uses a couple of watts, and sits in the corner as the clean black-box server I wanted since 2018.
+
+![Mainline Linux 6.12 console output on the Apple TV 3 over HDMI](/blog/assets/images/2026/10/AppleTV-Linux.jpg)

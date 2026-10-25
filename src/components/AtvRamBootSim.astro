@@ -1,0 +1,878 @@
+---
+// AtvRamBootSim — interactive 512 MB Physical DRAM & Sleep/Wake Trampoline
+// visualizer for the Apple TV 3 Linux boot post.
+//
+// Replaces the raw ASCII memory map and 4 KB record diagram with a relaxed,
+// visual-first memory layout where the reader can compare:
+//   1. Naive kloader (7 MB image smashing XNU's page tables @ 0x9f570000)
+//   2. File cache without mlock (XNU evicts pages before sleep -> missing chunks)
+//   3. pin + mlock (1,200 scattered 4 KB pages wired + 1.1 KB stage1 @ 0x9f000000)
+//   4. Warm Wake Scan (MMU off: stage1 scans physical RAM & reassembles @ 0x9f600000)
+//   5. Relocate & Boot (Copies 4.9 MB Linux to 0x80000000, freeing >480 MB RAM)
+
+interface Props {
+  initialStep?: number;
+  caption?: string;
+}
+
+const {
+  initialStep = 0,
+  caption = 'Compare why a contiguous 7 MB kloader image crashes XNU against how pin (mlock) and the 1,168-byte stage1 stub scatter, scan, and reassemble Linux across physical DRAM.',
+} = Astro.props;
+
+// 18 visual page slots representing physical DRAM (0x80000000..0x9f000000)
+// Some slots hold scattered 4 KB Linux chunks (with out-of-order chunk indices
+// to illustrate MMU physical page scatter), others hold normal XNU pages.
+const SCATTER_SLOTS = [
+  { slot: 0, chunk: '#04', evicted: false },
+  { slot: 1, chunk: null, evicted: false },
+  { slot: 2, chunk: '#01', evicted: true },
+  { slot: 3, chunk: '#09', evicted: false },
+  { slot: 4, chunk: null, evicted: false },
+  { slot: 5, chunk: '#02', evicted: false },
+  { slot: 6, chunk: null, evicted: false },
+  { slot: 7, chunk: '#07', evicted: true },
+  { slot: 8, chunk: '#00', evicted: false },
+  { slot: 9, chunk: null, evicted: false },
+  { slot: 10, chunk: '#05', evicted: true },
+  { slot: 11, chunk: '#11', evicted: false },
+  { slot: 12, chunk: null, evicted: false },
+  { slot: 13, chunk: '#03', evicted: false },
+  { slot: 14, chunk: '#08', evicted: true },
+  { slot: 15, chunk: null, evicted: false },
+  { slot: 16, chunk: '#06', evicted: false },
+  { slot: 17, chunk: '#10', evicted: false },
+];
+---
+
+<figure class="ram-fig bleed-wide" data-initial-step={initialStep}>
+  <div class="ram-card">
+    <!-- Top Mode / Step Selector -->
+    <div class="ram-topbar">
+      <div class="ram-tabs" role="tablist" aria-label="Physical DRAM Boot Simulation">
+        <button type="button" class="ram-tab is-active" role="tab" data-step="0" aria-selected="true">
+          <span class="ram-dot">1</span>
+          <span>Naive kloader (Crash)</span>
+        </button>
+        <button type="button" class="ram-tab" role="tab" data-step="1" aria-selected="false">
+          <span class="ram-dot">2</span>
+          <span>No mlock (Evicted)</span>
+        </button>
+        <button type="button" class="ram-tab" role="tab" data-step="2" aria-selected="false">
+          <span class="ram-dot">3</span>
+          <span>pin + mlock (Wired)</span>
+        </button>
+        <button type="button" class="ram-tab" role="tab" data-step="3" aria-selected="false">
+          <span class="ram-dot">4</span>
+          <span>Warm Wake Scan</span>
+        </button>
+        <button type="button" class="ram-tab ram-tab-boot" role="tab" data-step="4" aria-selected="false">
+          <span class="ram-dot">🐧</span>
+          <span>Boot Linux 6.12</span>
+        </button>
+      </div>
+
+      <div class="ram-arrows">
+        <button type="button" class="ram-arrow-btn" data-action="prev" aria-label="Previous step">◀</button>
+        <button type="button" class="ram-arrow-btn" data-action="next" aria-label="Next step">▶</button>
+      </div>
+    </div>
+
+    <!-- Main 512 MB Physical DRAM Visual Map -->
+    <div class="ram-stage" data-mode="0">
+      <div class="ram-stage-head">
+        <div class="ram-stage-title-wrap">
+          <span class="ram-stage-title">512 MB Physical DRAM Layout</span>
+          <span class="ram-stage-range">0x80000000 ──► 0xa0000000</span>
+        </div>
+        <div class="ram-mmu-pill" data-role="mmu-pill">MMU: ON (tvOS XNU)</div>
+      </div>
+
+      <!-- 4 Physical Memory Zones -->
+      <div class="ram-zones">
+        <!-- ZONE A: 0x80000000 – 0x9f000000 (Userland & Kernel Heap, ~496 MB) -->
+        <div class="ram-zone ram-zone-user" data-zone="user">
+          <div class="ram-zone-top">
+            <div class="ram-zone-label">
+              <span class="ram-addr">0x80000000</span>
+              <span class="ram-name" data-role="user-title">XNU Managed DRAM (~496 MB)</span>
+            </div>
+            <span class="ram-tag" data-role="user-tag">Userland &amp; Kernel Heap</span>
+          </div>
+
+          <p class="ram-zone-sub" data-role="user-sub">
+            Normal processes, file cache, and kernel allocations live here.
+          </p>
+
+          <!-- Visual Grid of 4 KB Physical Pages -->
+          <div class="ram-pages-grid" aria-label="Sample 4 KB Physical Pages in DRAM">
+            {SCATTER_SLOTS.map((item) => (
+              <div
+                class:list={[
+                  'ram-page',
+                  item.chunk ? 'is-chunk' : 'is-os',
+                  { 'is-evictable': item.evicted },
+                ]}
+                data-chunk={item.chunk ?? ''}
+              >
+                <span class="ram-page-label">
+                  {item.chunk ? item.chunk : 'XNU'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <!-- ZONE B: 0x9f000000 – 0x9f570000 (kloader Target & 5.4 MB Gap) -->
+        <div class="ram-zone ram-zone-gap" data-zone="gap">
+          <div class="ram-zone-top">
+            <div class="ram-zone-label">
+              <span class="ram-addr">0x9f000000</span>
+              <span class="ram-name">kloader Write Target</span>
+            </div>
+            <span class="ram-tag" data-role="gap-tag">Only 5.4 MB to ceiling!</span>
+          </div>
+
+          <!-- Visual Meter showing how much of the 5.4 MB gap is used -->
+          <div class="ram-gap-meter">
+            <div class="ram-gap-fill" data-role="gap-fill">
+              <span class="ram-gap-fill-label" data-role="gap-fill-label">
+                7.0 MB Linux Image (Overflows 5.4 MB gap!)
+              </span>
+            </div>
+          </div>
+
+          <!-- XNU Live Page Tables at the top of 0x9f000000..0x9f570000 -->
+          <div class="ram-ptables" data-role="ptables">
+            <div class="ram-ptables-row">
+              <span class="ram-ptables-name">XNU Live Kernel Page Tables</span>
+              <span class="ram-addr">Top of 0x9f570000 ceiling</span>
+            </div>
+            <span class="ram-ptables-status" data-role="ptables-status">
+              💥 OVERWRITTEN BY 7 MB IMAGE → kernel abort type 4!
+            </span>
+          </div>
+        </div>
+
+        <!-- ZONE C: 0x9f600000 – 0xa0000000 (Reserved Framebuffer / Staging, ~10.6 MB) -->
+        <div class="ram-zone ram-zone-fb" data-zone="fb">
+          <div class="ram-zone-top">
+            <div class="ram-zone-label">
+              <span class="ram-addr">0x9f600000 – 0xa0000000</span>
+              <span class="ram-name" data-role="fb-title">Hardware / Framebuffer (~10.6 MB)</span>
+            </div>
+            <span class="ram-tag" data-role="fb-tag">Above XNU Ceiling</span>
+          </div>
+
+          <p class="ram-zone-sub" data-role="fb-sub">
+            Untouched by XNU virtual memory—safe bare-metal staging area for reassembling Linux.
+          </p>
+
+          <!-- Reassembled ordered chunks bar (visible in Steps 4 & 5) -->
+          <div class="ram-reassembly-bar" data-role="reassembly-bar">
+            <span class="ram-reassembly-chip">#00</span>
+            <span class="ram-reassembly-chip">#01</span>
+            <span class="ram-reassembly-chip">#02</span>
+            <span class="ram-reassembly-chip">#03</span>
+            <span class="ram-reassembly-chip">#04</span>
+            <span class="ram-reassembly-chip">#05</span>
+            <span class="ram-reassembly-chip">…</span>
+            <span class="ram-reassembly-chip">#1199</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Single-Line Status Summary -->
+    <div class="ram-status" data-role="status-strip" data-tone="fail">
+      <span class="ram-status-badge" data-role="status-badge">ATTEMPT 1 · CRASH</span>
+      <p class="ram-status-text" data-role="status-text">
+        Writing a 7 MB contiguous Linux image at 0x9f000000 overflows the 5.4 MB gap before XNU’s 0x9f570000 memory ceiling and overwrites live kernel page tables, triggering an immediate kernel panic.
+      </p>
+    </div>
+  </div>
+
+  {caption && <figcaption class="ram-caption">{caption}</figcaption>}
+</figure>
+
+<script>
+  interface SimState {
+    mode: string;
+    tone: 'ok' | 'bypass' | 'warn' | 'fail';
+    badge: string;
+    mmu: string;
+    userTitle: string;
+    userTag: string;
+    userSub: string;
+    gapTag: string;
+    gapFillLabel: string;
+    ptablesStatus: string;
+    fbTitle: string;
+    fbTag: string;
+    fbSub: string;
+    summary: string;
+  }
+
+  const STATES: SimState[] = [
+    // 0: Naive kloader (7 MB Crash)
+    {
+      mode: '0',
+      tone: 'fail',
+      badge: 'ATTEMPT 1 · KERNEL PANIC',
+      mmu: 'MMU: ON · CRASH BEFORE SLEEP',
+      userTitle: 'XNU Managed DRAM (~496 MB)',
+      userTag: 'Unused for payload',
+      userSub: 'Userland has plenty of free space, but kloader only writes to 0x9f000000.',
+      gapTag: '✗ 7 MB > 5.4 MB Gap!',
+      gapFillLabel: '7.0 MB Linux Image overflows past 0x9f570000!',
+      ptablesStatus: '💥 OVERWRITTEN BY PAYLOAD → kernel abort type 4!',
+      fbTitle: 'Hardware / Framebuffer (~10.6 MB)',
+      fbTag: 'Corrupted on wake',
+      fbSub: 'Payload spills across the ceiling before tvOS can even enter sleep.',
+      summary:
+        'Writing a 7 MB contiguous Linux image to 0x9f000000 overflows the 5.4 MB gap below XNU’s 0x9f570000 ceiling and smashes live kernel page tables, crashing tvOS immediately.',
+    },
+
+    // 1: Unpinned File Cache (Evicted before sleep)
+    {
+      mode: '1',
+      tone: 'warn',
+      badge: 'ATTEMPT 2 · MISSING CHUNKS',
+      mmu: 'MMU: ON · INACTIVE QUEUE EVICTION',
+      userTitle: 'XNU File Cache (Unpinned 4 KB Chunks)',
+      userTag: '⚠ Evicted before sleep!',
+      userSub: 'XNU puts sequentially read files on an inactive queue and reclaims pages before sleep finishes.',
+      gapTag: '✓ Only 1.1 KB used',
+      gapFillLabel: 'stage1 (1,168 B)',
+      ptablesStatus: '✓ Intact (stage1 sits well below page tables)',
+      fbTitle: 'Hardware / Framebuffer (~10.6 MB)',
+      fbTag: '✗ CRC ERR on Wake',
+      fbSub: 'On wake, stage1 scans RAM but finds missing chunks that XNU evicted.',
+      summary:
+        'Splitting Linux into 1,200 4 KB records avoids the 0x9f000000 overflow, but reading them into the normal file cache fails: XNU reclaims inactive pages before sleep completes.',
+    },
+
+    // 2: pin + mlock (Wired in Physical RAM)
+    {
+      mode: '2',
+      tone: 'ok',
+      badge: 'STEP 3 · WIRED W/ MLOCK()',
+      mmu: 'MMU: ON · 1,200 PAGES LOCKED',
+      userTitle: 'pin (232 B) + mlock() Userland Buffer',
+      userTag: '🔒 1,200 Pages Wired',
+      userSub: 'MMU scatters the 1,200 4 KB chunks across physical RAM, and mlock() forbids XNU from evicting them.',
+      gapTag: '✓ Safe (1,168 B / 5.4 MB)',
+      gapFillLabel: 'stage1 (1,168 B)',
+      ptablesStatus: '✓ Intact — XNU enters deep sleep cleanly with 2s RTC alarm',
+      fbTitle: 'Hardware / Framebuffer (~10.6 MB)',
+      fbTag: 'Ready for wake',
+      fbSub: 'Waiting above XNU’s ceiling as a clean 10.6 MB bare-metal staging buffer.',
+      summary:
+        'pin allocates 16 MB in userland, loads all 1,200 4 KB records, and calls mlock() so XNU cannot evict them. kloader writes only the 1,168-byte stage1 stub to 0x9f000000.',
+    },
+
+    // 3: Warm Wake Scan & Reassembly
+    {
+      mode: '3',
+      tone: 'ok',
+      badge: 'STEP 4 · BARE-METAL SCAN',
+      mmu: 'WARM WAKE · MMU OFF (PHYSICAL)',
+      userTitle: 'Physical RAM Sweep (0x80000000 → 0x9f570000)',
+      userTag: '🔍 Scanning 32B Headers',
+      userSub: 'stage1 wakes with MMU off, finds each 4 KB page by its Magic header, verifies CRC32, and reads its Chunk Index.',
+      gapTag: '⚡ CPU Wakes @ 0x9f000000',
+      gapFillLabel: 'stage1 running on bare metal',
+      ptablesStatus: 'MMU is OFF — XNU page tables are no longer active',
+      fbTitle: 'Reassembling Linux @ 0x9f600000',
+      fbTag: '🧩 1,200 Chunks Ordered',
+      fbSub: 'Each 4,064-byte slice is copied to (0x9f600000 + index × 4064) to rebuild the contiguous 4.9 MB image.',
+      summary:
+        'On warm wake, SecureROM jumps straight to stage1 at 0x9f000000 with MMU off. stage1 sweeps physical RAM for the 1,200 magic headers and reassembles them in order at 0x9f600000.',
+    },
+
+    // 4: Relocate to 0x80000000 & Boot Linux 6.12
+    {
+      mode: '4',
+      tone: 'bypass',
+      badge: 'BOOTED · MAINLINE LINUX 6.12 🐧',
+      mmu: 'LINUX 6.12 · >480 MB RAM FREE',
+      userTitle: 'Mainline Linux 6.12 + Alpine initramfs @ 0x80000000',
+      userTag: '🐧 >480 MB Free of 512 MB',
+      userSub: 'stage1 copies the reassembled 4.9 MB image to 0x80000000 and jumps to Linux. All of XNU’s memory is reclaimed!',
+      gapTag: 'Reclaimed by Linux',
+      gapFillLabel: 'Free system RAM',
+      ptablesStatus: '✓ Replaced by Linux 6.12 kernel page tables',
+      fbTitle: '720p HDMI Console Framebuffer',
+      fbTag: '🟢 Console Active',
+      fbSub: 'PMGR clocks enabled, 720p HDMI lit up, and SSH answering over Ethernet in 4–6 seconds.',
+      summary:
+        'Once reassembled, stage1 relocates the 4.9 MB image to the start of DRAM at 0x80000000, initializes 720p HDMI, and jumps into Mainline Linux 6.12 with over 480 MB of RAM free.',
+    },
+  ];
+
+  function initRamSim(fig: HTMLElement) {
+    if (fig.dataset.ready === '1') return;
+    fig.dataset.ready = '1';
+
+    let step = Number(fig.dataset.initialStep ?? 0);
+
+    const tabs = Array.from(fig.querySelectorAll<HTMLButtonElement>('.ram-tab'));
+    const prevBtn = fig.querySelector<HTMLButtonElement>('[data-action="prev"]')!;
+    const nextBtn = fig.querySelector<HTMLButtonElement>('[data-action="next"]')!;
+    const stageEl = fig.querySelector<HTMLElement>('.ram-stage')!;
+    const stripEl = fig.querySelector<HTMLElement>('[data-role="status-strip"]')!;
+
+    const setText = (role: string, val: string) => {
+      const el = fig.querySelector<HTMLElement>(`[data-role="${role}"]`);
+      if (el) el.textContent = val;
+    };
+
+    function render() {
+      const s = STATES[step];
+      stageEl.dataset.mode = s.mode;
+      stripEl.dataset.tone = s.tone;
+
+      tabs.forEach((t, i) => {
+        const active = i === step;
+        t.classList.toggle('is-active', active);
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+
+      prevBtn.disabled = step === 0;
+      nextBtn.disabled = step === STATES.length - 1;
+
+      setText('mmu-pill', s.mmu);
+      setText('user-title', s.userTitle);
+      setText('user-tag', s.userTag);
+      setText('user-sub', s.userSub);
+      setText('gap-tag', s.gapTag);
+      setText('gap-fill-label', s.gapFillLabel);
+      setText('ptables-status', s.ptablesStatus);
+      setText('fb-title', s.fbTitle);
+      setText('fb-tag', s.fbTag);
+      setText('fb-sub', s.fbSub);
+      setText('status-badge', s.badge);
+      setText('status-text', s.summary);
+    }
+
+    tabs.forEach((t) => {
+      t.addEventListener('click', () => {
+        step = Number(t.dataset.step ?? 0);
+        render();
+      });
+    });
+
+    prevBtn.addEventListener('click', () => {
+      if (step > 0) {
+        step -= 1;
+        render();
+      }
+    });
+
+    nextBtn.addEventListener('click', () => {
+      if (step < STATES.length - 1) {
+        step += 1;
+        render();
+      }
+    });
+
+    render();
+  }
+
+  function setup() {
+    document.querySelectorAll<HTMLElement>('.ram-fig').forEach(initRamSim);
+  }
+  setup();
+  document.addEventListener('astro:page-load', setup);
+</script>
+
+<style>
+  .ram-fig {
+    margin: 2.2rem 0;
+  }
+
+  .ram-card {
+    background: var(--surface, #0b111b);
+    border: 1px solid var(--border, #1e293b);
+    border-radius: var(--radius, 10px);
+    overflow: hidden;
+  }
+
+  /* Top Stepper */
+  .ram-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    padding: 0.85rem 1.2rem;
+    background: var(--surface-2, #0f172a);
+    border-bottom: 1px solid var(--border, #1e293b);
+  }
+
+  .ram-tabs {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    flex: 1;
+  }
+
+  .ram-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.48rem;
+    padding: 0.48rem 0.85rem;
+    border-radius: 7px;
+    border: 1px solid var(--border, #1e293b);
+    background: rgba(15, 23, 42, 0.6);
+    color: var(--muted, #94a3b8);
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .ram-tab:hover {
+    color: var(--heading, #f8fafc);
+    border-color: rgba(56, 189, 248, 0.4);
+  }
+
+  .ram-tab.is-active {
+    color: var(--heading, #f8fafc);
+    background: rgba(56, 189, 248, 0.14);
+    border-color: var(--accent, #38bdf8);
+  }
+
+  .ram-tab.ram-tab-boot.is-active {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: #10b981;
+  }
+
+  .ram-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.68rem;
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--fg, #cbd5e1);
+    flex-shrink: 0;
+  }
+
+  .ram-tab.is-active .ram-dot {
+    background: var(--accent, #38bdf8);
+    color: #020617;
+    font-weight: 700;
+  }
+
+  .ram-tab.ram-tab-boot.is-active .ram-dot {
+    background: #10b981;
+  }
+
+  .ram-arrows {
+    display: flex;
+    gap: 0.4rem;
+    flex-shrink: 0;
+  }
+
+  .ram-arrow-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    border: 1px solid var(--border, #1e293b);
+    background: var(--surface, #0b111b);
+    color: var(--fg, #cbd5e1);
+    cursor: pointer;
+    font-size: 0.75rem;
+  }
+
+  .ram-arrow-btn:hover:not(:disabled) {
+    border-color: var(--accent, #38bdf8);
+    color: #fff;
+  }
+
+  .ram-arrow-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  /* Main DRAM Stage */
+  .ram-stage {
+    padding: 1.35rem 1.25rem;
+    background: #070c15;
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+  }
+
+  .ram-stage-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .ram-stage-title-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .ram-stage-title {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--heading, #f8fafc);
+  }
+
+  .ram-stage-range {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.72rem;
+    color: var(--muted, #64748b);
+  }
+
+  .ram-mmu-pill {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.24rem 0.6rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: var(--accent, #38bdf8);
+  }
+
+  /* 3 DRAM Zones Grid */
+  .ram-zones {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr 1fr;
+    gap: 1rem;
+    align-items: stretch;
+    min-height: 290px;
+  }
+
+  .ram-zone {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.85rem;
+    padding: 1.1rem 1.15rem;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid var(--border, #1e293b);
+    min-width: 0;
+    transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+  }
+
+  .ram-zone-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.35rem 0.5rem;
+  }
+
+  .ram-zone-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .ram-addr {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    color: var(--accent, #38bdf8);
+  }
+
+  .ram-name {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.84rem;
+    font-weight: 650;
+    color: var(--heading, #f8fafc);
+  }
+
+  .ram-tag {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.64rem;
+    font-weight: 600;
+    padding: 0.15rem 0.48rem;
+    border-radius: 5px;
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--fg, #cbd5e1);
+    white-space: nowrap;
+  }
+
+  .ram-zone-sub {
+    margin: 0;
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--muted, #94a3b8);
+  }
+
+  /* 4 KB Physical Page Grid inside Zone A */
+  .ram-pages-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.38rem;
+  }
+
+  .ram-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    border-radius: 5px;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.64rem;
+    font-weight: 600;
+    background: #090f1a;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    color: var(--muted, #64748b);
+    transition: all 0.25s ease;
+  }
+
+  /* Mode 0: Naive kloader — userland pages are just OS pages */
+  .ram-stage[data-mode='0'] .ram-page.is-chunk {
+    color: var(--muted, #64748b);
+  }
+
+  /* Mode 1: Unpinned file cache — some chunks evicted! */
+  .ram-stage[data-mode='1'] .ram-page.is-chunk {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.1);
+    color: #bae6fd;
+  }
+  .ram-stage[data-mode='1'] .ram-page.is-chunk.is-evictable {
+    border-color: rgba(239, 68, 68, 0.55);
+    border-style: dashed;
+    background: rgba(239, 68, 68, 0.12);
+    color: #fca5a5;
+    text-decoration: line-through;
+  }
+
+  /* Mode 2 & 3: pin + mlock — all 1,200 chunks locked in RAM */
+  .ram-stage[data-mode='2'] .ram-page.is-chunk,
+  .ram-stage[data-mode='3'] .ram-page.is-chunk {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.16);
+    color: #e0f2fe;
+    box-shadow: 0 0 10px -3px rgba(56, 189, 248, 0.4);
+  }
+
+  /* Mode 4: Booted Linux 6.12 — unified clean green RAM */
+  .ram-stage[data-mode='4'] .ram-zone-user {
+    border-color: #10b981;
+    background: rgba(16, 185, 129, 0.08);
+  }
+  .ram-stage[data-mode='4'] .ram-page {
+    border-color: rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.14);
+    color: #a7f3d0;
+  }
+
+  /* Zone B: 0x9f000000 Gap Meter & Page Tables */
+  .ram-gap-meter {
+    height: 36px;
+    border-radius: 6px;
+    background: #090f1a;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    overflow: hidden;
+    display: flex;
+    align-items: stretch;
+  }
+
+  .ram-gap-fill {
+    display: flex;
+    align-items: center;
+    padding: 0 0.65rem;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    font-weight: 600;
+    width: 100%;
+    transition: width 0.3s ease, background 0.3s ease;
+  }
+
+  /* Mode 0: Overflowing 100% red bar */
+  .ram-stage[data-mode='0'] .ram-zone-gap {
+    border-color: #ef4444;
+    background: rgba(239, 68, 68, 0.08);
+  }
+  .ram-stage[data-mode='0'] .ram-gap-fill {
+    width: 100%;
+    background: rgba(239, 68, 68, 0.28);
+    color: #fecaca;
+  }
+
+  /* Modes 1, 2, 3: Tiny 1,168 B stage1 stub */
+  .ram-stage[data-mode='1'] .ram-gap-fill,
+  .ram-stage[data-mode='2'] .ram-gap-fill,
+  .ram-stage[data-mode='3'] .ram-gap-fill {
+    width: 58%;
+    background: rgba(56, 189, 248, 0.22);
+    border-right: 2px solid #38bdf8;
+    color: #e0f2fe;
+  }
+
+  .ram-stage[data-mode='4'] .ram-gap-fill {
+    width: 100%;
+    background: rgba(16, 185, 129, 0.18);
+    color: #a7f3d0;
+  }
+
+  .ram-ptables {
+    padding: 0.55rem 0.7rem;
+    border-radius: 6px;
+    background: #090f1a;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+  }
+
+  .ram-stage[data-mode='0'] .ram-ptables {
+    border-color: #ef4444;
+    background: rgba(239, 68, 68, 0.16);
+  }
+
+  .ram-ptables-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.3rem;
+  }
+
+  .ram-ptables-name {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.75rem;
+    font-weight: 650;
+    color: var(--heading, #f8fafc);
+  }
+
+  .ram-ptables-status {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.65rem;
+    color: var(--muted, #94a3b8);
+  }
+
+  .ram-stage[data-mode='0'] .ram-ptables-status {
+    color: #fca5a5;
+    font-weight: 600;
+  }
+
+  /* Zone C: Framebuffer Reassembly Bar */
+  .ram-reassembly-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    padding: 0.5rem;
+    border-radius: 6px;
+    background: #090f1a;
+    border: 1px dashed rgba(148, 163, 184, 0.25);
+    opacity: 0.45;
+    transition: all 0.25s ease;
+  }
+
+  .ram-stage[data-mode='3'] .ram-zone-fb {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.08);
+  }
+
+  .ram-stage[data-mode='3'] .ram-reassembly-bar,
+  .ram-stage[data-mode='4'] .ram-reassembly-bar {
+    opacity: 1;
+    border-style: solid;
+    border-color: rgba(52, 211, 153, 0.5);
+    background: rgba(16, 185, 129, 0.1);
+  }
+
+  .ram-reassembly-chip {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.63rem;
+    font-weight: 600;
+    padding: 0.18rem 0.4rem;
+    border-radius: 4px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #34d399;
+    border: 1px solid rgba(52, 211, 153, 0.35);
+  }
+
+  /* Bottom Status Bar */
+  .ram-status {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.9rem 1.2rem;
+    background: var(--surface-2, #0f172a);
+    border-top: 1px solid var(--border, #1e293b);
+  }
+
+  .ram-status-badge {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.26rem 0.6rem;
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.15);
+    color: var(--accent, #38bdf8);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ram-status[data-tone='bypass'] .ram-status-badge {
+    background: rgba(16, 185, 129, 0.18);
+    color: #34d399;
+    border-color: rgba(16, 185, 129, 0.45);
+  }
+
+  .ram-status[data-tone='warn'] .ram-status-badge {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+
+  .ram-status[data-tone='fail'] .ram-status-badge {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.5);
+  }
+
+  .ram-status-text {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--fg, #cbd5e1);
+  }
+
+  .ram-caption {
+    max-width: 700px;
+    margin: 0.55rem auto 0;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--muted, #94a3b8);
+  }
+
+  @media (max-width: 900px) {
+    .ram-zones {
+      grid-template-columns: 1fr;
+    }
+    .ram-record-bar {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .ram-rec-data {
+      grid-column: 1 / -1;
+    }
+    .ram-status {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.35rem;
+    }
+  }
+</style>

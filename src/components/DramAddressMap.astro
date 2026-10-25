@@ -1,0 +1,207 @@
+---
+// DramAddressMap — visual replacement for the ASCII 512 MB physical RAM map
+// in Step 2, showing why writing a 7 MB image at 0x9f000000 collides with
+// XNU's live kernel page tables at the 0x9f570000 ceiling.
+---
+
+<figure class="dmap-fig bleed-wide">
+  <div class="dmap-card">
+    <div class="dmap-head">
+      <span class="dmap-title">Apple TV 3 Physical DRAM Map (512 MB)</span>
+      <span class="dmap-sub">sysctl hw.memsize = 0x1f570000 (~501 MB managed by XNU)</span>
+    </div>
+
+    <div class="dmap-track">
+      <!-- Region 1: 0x80000000 - 0x9f000000 (~496 MB) -->
+      <div class="dmap-seg dmap-seg-user">
+        <div class="dmap-addrs">
+          <code>0x80000000</code>
+          <span class="dmap-size">~496 MB</span>
+        </div>
+        <div class="dmap-body">
+          <span class="dmap-name">XNU Managed DRAM</span>
+          <span class="dmap-desc">Userland processes, file cache, kernel heap</span>
+        </div>
+      </div>
+
+      <!-- Region 2: 0x9f000000 - 0x9f570000 (5.4 MB Gap!) -->
+      <div class="dmap-seg dmap-seg-gap">
+        <div class="dmap-addrs">
+          <code>0x9f000000</code>
+          <span class="dmap-size dmap-size-warn">Only 5.4 MB gap!</span>
+        </div>
+        <div class="dmap-body">
+          <span class="dmap-name">kloader Write Target</span>
+          <span class="dmap-desc">XNU keeps live kernel page tables at the top of this range</span>
+        </div>
+        <div class="dmap-crash-pill">
+          💥 7 MB Linux image overflows 0x9f570000 &amp; overwrites page tables
+        </div>
+      </div>
+
+      <!-- Region 3: 0x9f570000 - 0xa0000000 (~10.6 MB) -->
+      <div class="dmap-seg dmap-seg-fb">
+        <div class="dmap-addrs">
+          <code>0x9f570000 → 0xa0000000</code>
+          <span class="dmap-size dmap-size-ok">~10.6 MB</span>
+        </div>
+        <div class="dmap-body">
+          <span class="dmap-name">Hardware / Framebuffer Reservation</span>
+          <span class="dmap-desc">Above XNU ceiling — safe staging area at <code>0x9f600000</code></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</figure>
+
+<style>
+  .dmap-fig {
+    margin: 2rem 0;
+  }
+
+  .dmap-card {
+    background: var(--surface, #0b111b);
+    border: 1px solid var(--border, #1e293b);
+    border-radius: var(--radius, 10px);
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .dmap-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+
+  .dmap-title {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--heading, #f8fafc);
+  }
+
+  .dmap-sub {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    color: var(--muted, #64748b);
+  }
+
+  .dmap-track {
+    display: grid;
+    grid-template-columns: 1.4fr 1.15fr 1.1fr;
+    gap: 0.85rem;
+    align-items: stretch;
+  }
+
+  .dmap-seg {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.95rem 1.05rem;
+    border-radius: 8px;
+    background: #070c15;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    min-width: 0;
+  }
+
+  .dmap-seg-user {
+    border-color: rgba(56, 189, 248, 0.32);
+    background: rgba(56, 189, 248, 0.05);
+  }
+
+  .dmap-seg-gap {
+    border-color: rgba(239, 68, 68, 0.5);
+    background: rgba(239, 68, 68, 0.08);
+  }
+
+  .dmap-seg-fb {
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(16, 185, 129, 0.06);
+  }
+
+  .dmap-addrs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+  }
+
+  .dmap-addrs code {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.7rem;
+    color: var(--accent, #38bdf8);
+    background: transparent;
+    padding: 0;
+    border: 0;
+  }
+
+  .dmap-size {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    font-weight: 600;
+    padding: 0.14rem 0.45rem;
+    border-radius: 5px;
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--fg, #cbd5e1);
+  }
+
+  .dmap-size-warn {
+    background: rgba(239, 68, 68, 0.2);
+    color: #fca5a5;
+  }
+
+  .dmap-size-ok {
+    background: rgba(16, 185, 129, 0.18);
+    color: #6ee7b7;
+  }
+
+  .dmap-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+  }
+
+  .dmap-name {
+    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-size: 0.84rem;
+    font-weight: 650;
+    color: var(--heading, #f8fafc);
+  }
+
+  .dmap-desc {
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--muted, #94a3b8);
+  }
+
+  .dmap-desc code {
+    font-size: 0.7rem;
+    color: #6ee7b7;
+    background: transparent;
+    padding: 0;
+    border: 0;
+  }
+
+  .dmap-crash-pill {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 0.66rem;
+    line-height: 1.4;
+    padding: 0.4rem 0.55rem;
+    border-radius: 6px;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(239, 68, 68, 0.38);
+    color: #fecaca;
+  }
+
+  @media (max-width: 820px) {
+    .dmap-track {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
