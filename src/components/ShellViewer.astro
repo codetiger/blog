@@ -664,13 +664,13 @@ const demoUrl = encodeShellUrl(paramVals, look);
       key.position.set(4, 6, 5);
       scene.add(key);
     } else {
-      // Layer-1..3 viewers: a soft hemisphere fill, a key, and a dim purple rim —
+      // Layer-1..3 viewers: a soft hemisphere fill, a key, and a dim cyan rim —
       // reads well on the dark page without an environment.
-      scene.add(new THREE.HemisphereLight(0xffffff, 0x202028, 1.1));
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x0a1320, 1.1));
       const key = new THREE.DirectionalLight(0xffffff, 2.2);
       key.position.set(2, 3, 2.5);
       scene.add(key);
-      const rim = new THREE.DirectionalLight(0x9d7bff, 0.6);
+      const rim = new THREE.DirectionalLight(0x8cdcff, 0.6);
       rim.position.set(-3, -1, -2);
       scene.add(rim);
     }
@@ -947,7 +947,7 @@ const demoUrl = encodeShellUrl(paramVals, look);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background:
-      radial-gradient(120% 120% at 50% 0%, #1f2129 0%, var(--bg) 70%);
+      radial-gradient(120% 120% at 50% 0%, var(--surface) 0%, var(--bg-inset) 70%);
     cursor: grab;
     touch-action: pan-y;        /* let vertical page scroll through */
     overflow: hidden;
@@ -974,7 +974,7 @@ const demoUrl = encodeShellUrl(paramVals, look);
     height: 32px;
     border-radius: 8px;
     color: var(--muted);
-    background: rgba(18, 19, 24, 0.55);
+    background: var(--hud-panel);
     border: 1px solid var(--border);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
@@ -983,7 +983,7 @@ const demoUrl = encodeShellUrl(paramVals, look);
   .shell-corner a:hover {
     color: var(--accent);
     border-color: var(--accent);
-    background: rgba(18, 19, 24, 0.85);
+    background: var(--surface-2);
     text-decoration: none;
   }
   .shell-corner svg { width: 17px; height: 17px; display: block; }

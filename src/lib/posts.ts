@@ -1,10 +1,11 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 
-const base = import.meta.env.BASE_URL;
-const join = (p: string) => `${base}${base.endsWith('/') ? '' : '/'}${p}`;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-export const postHref = (slug: string) => join(`${slug}/`);
-export const homeHref = base.endsWith('/') ? base : base + '/';
+/** Join a relative path onto Astro's configured `base` (`/blog`). */
+export const withBase = (path = '') => `${base}/${path.replace(/^\/+/, '')}`;
+export const homeHref = withBase();
+export const postHref = (slug: string) => withBase(`${slug}/`);
 
 /** All non-draft posts, newest first. */
 export async function getSortedPosts(): Promise<CollectionEntry<'posts'>[]> {

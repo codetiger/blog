@@ -2,7 +2,7 @@
 import BaseLayout from './BaseLayout.astro';
 import TagList from '../components/TagList.astro';
 import Comments from '../components/Comments.astro';
-import { postHref } from '../lib/posts';
+import { homeHref, postHref } from '../lib/posts';
 
 interface NavPost { slug: string; title: string; }
 interface Props {
@@ -16,7 +16,6 @@ interface Props {
   olderPost?: NavPost | null;
 }
 const { title, slug, date, excerpt, tags = [], featureImage, newerPost, olderPost } = Astro.props;
-const base = import.meta.env.BASE_URL;
 const dateStr = date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 ---
 
@@ -50,7 +49,7 @@ const dateStr = date.toLocaleDateString('en-US', { year: 'numeric', month: 'long
     )}
 
     <hr />
-    <a class="back" href={base}>← All posts</a>
+    <a class="back" href={homeHref}>← All posts</a>
   </article>
 </BaseLayout>
 

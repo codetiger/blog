@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig } from 'astro/config';
+import { unified } from '@astrojs/markdown-remark';
 import mdx from '@astrojs/mdx';
 import sitemap from '@astrojs/sitemap';
 import remarkMath from 'remark-math';
@@ -17,37 +18,42 @@ function designSystemDev() {
     '.css': 'text/css', '.html': 'text/html', '.json': 'application/json',
     '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml',
   };
+  const createMiddleware = (dir) => (req, res, next) => {
+    // Mounted at the prefix, so req.url is the path *within* the folder.
+    const rel = decodeURIComponent((req.url || '/').split('?')[0]);
+    const file = path.join(dir, rel === '/' ? 'index.html' : rel);
+    if (!path.resolve(file).startsWith(path.resolve(dir))) return next(); // traversal guard
+    fs.readFile(file, (err, data) => {
+      if (err) return next();
+      res.setHeader('Content-Type', MIME[path.extname(file)] || 'application/octet-stream');
+      res.end(data);
+    });
+  };
   return {
     name: 'design-system-dev',
     hooks: {
       'astro:config:setup': ({ command, updateConfig, logger }) => {
-        if (command !== 'dev') return;
+        if (command !== 'dev' && command !== 'preview') return;
         const dir = [
           process.env.DESIGN_SYSTEM_DIR,            // explicit override
           path.resolve(process.cwd(), '../../design-system'),        // submodule: website-cicd/projects/blog
           path.resolve(process.cwd(), '../website-cicd/design-system'), // standalone clone beside website-cicd
         ].filter(Boolean).find((d) => fs.existsSync(path.join(d, 'design-system.css')));
         if (!dir) {
-          logger.warn('design-system not found — set DESIGN_SYSTEM_DIR; /design-system/ will 404 locally');
+          logger.warn('design-system not found — set DESIGN_SYSTEM_DIR; /design-system/ will use inline fallbacks');
           return;
         }
         logger.info(`serving /design-system/ from ${dir}`);
+        const mw = createMiddleware(dir);
         updateConfig({
           vite: {
             plugins: [{
               name: 'serve-design-system',
               configureServer(server) {
-                // Mounted at the prefix, so req.url is the path *within* the folder.
-                server.middlewares.use('/design-system', (req, res, next) => {
-                  const rel = decodeURIComponent((req.url || '/').split('?')[0]);
-                  const file = path.join(dir, rel === '/' ? 'index.html' : rel);
-                  if (!path.resolve(file).startsWith(path.resolve(dir))) return next(); // traversal guard
-                  fs.readFile(file, (err, data) => {
-                    if (err) return next();
-                    res.setHeader('Content-Type', MIME[path.extname(file)] || 'application/octet-stream');
-                    res.end(data);
-                  });
-                });
+                server.middlewares.use('/design-system', mw);
+              },
+              configurePreviewServer(server) {
+                server.middlewares.use('/design-system', mw);
               },
             }],
           },
@@ -78,8 +84,10 @@ export default defineConfig({
     // LaTeX: remark-math parses $…$ / $$…$$, rehype-katex renders it to HTML
     // at build time (no client-side JS). The KaTeX stylesheet is loaded in
     // BaseLayout.astro. MDX inherits this config automatically.
-    remarkPlugins: [remarkMath],
-    rehypePlugins: [rehypeKatex],
+    processor: unified({
+      remarkPlugins: [remarkMath],
+      rehypePlugins: [rehypeKatex],
+    }),
   },
   vite: {
     // Pre-bundle three.js + the TrackballControls addon at dev-server startup.

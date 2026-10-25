@@ -382,8 +382,11 @@ const SCATTER_SLOTS = [
   function setup() {
     document.querySelectorAll<HTMLElement>('.ram-fig').forEach(initRamSim);
   }
-  setup();
-  document.addEventListener('astro:page-load', setup);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setup);
+  } else {
+    setup();
+  }
 </script>
 
 <style>
@@ -392,9 +395,9 @@ const SCATTER_SLOTS = [
   }
 
   .ram-card {
-    background: var(--surface, #0b111b);
-    border: 1px solid var(--border, #1e293b);
-    border-radius: var(--radius, 10px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
     overflow: hidden;
   }
 
@@ -405,8 +408,8 @@ const SCATTER_SLOTS = [
     justify-content: space-between;
     gap: 0.85rem;
     padding: 0.85rem 1.2rem;
-    background: var(--surface-2, #0f172a);
-    border-bottom: 1px solid var(--border, #1e293b);
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
   }
 
   .ram-tabs {
@@ -422,10 +425,10 @@ const SCATTER_SLOTS = [
     gap: 0.48rem;
     padding: 0.48rem 0.85rem;
     border-radius: 7px;
-    border: 1px solid var(--border, #1e293b);
-    background: rgba(15, 23, 42, 0.6);
-    color: var(--muted, #94a3b8);
-    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    border: 1px solid var(--border);
+    background: var(--bg-inset);
+    color: var(--muted);
+    font-family: var(--font-display);
     font-size: 0.82rem;
     font-weight: 600;
     white-space: nowrap;
@@ -434,19 +437,19 @@ const SCATTER_SLOTS = [
   }
 
   .ram-tab:hover {
-    color: var(--heading, #f8fafc);
-    border-color: rgba(56, 189, 248, 0.4);
+    color: var(--heading);
+    border-color: var(--border-strong);
   }
 
   .ram-tab.is-active {
-    color: var(--heading, #f8fafc);
-    background: rgba(56, 189, 248, 0.14);
-    border-color: var(--accent, #38bdf8);
+    color: var(--heading);
+    background: var(--accent-soft);
+    border-color: var(--accent);
   }
 
   .ram-tab.ram-tab-boot.is-active {
-    background: rgba(16, 185, 129, 0.16);
-    border-color: #10b981;
+    background: var(--success-soft);
+    border-color: var(--success);
   }
 
   .ram-dot {
@@ -456,21 +459,21 @@ const SCATTER_SLOTS = [
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.68rem;
-    background: rgba(148, 163, 184, 0.16);
-    color: var(--fg, #cbd5e1);
+    background: var(--surface-2);
+    color: var(--fg);
     flex-shrink: 0;
   }
 
   .ram-tab.is-active .ram-dot {
-    background: var(--accent, #38bdf8);
-    color: #020617;
+    background: var(--accent);
+    color: var(--bg-inset);
     font-weight: 700;
   }
 
   .ram-tab.ram-tab-boot.is-active .ram-dot {
-    background: #10b981;
+    background: var(--success);
   }
 
   .ram-arrows {
@@ -483,16 +486,16 @@ const SCATTER_SLOTS = [
     width: 34px;
     height: 34px;
     border-radius: 7px;
-    border: 1px solid var(--border, #1e293b);
-    background: var(--surface, #0b111b);
-    color: var(--fg, #cbd5e1);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
     cursor: pointer;
     font-size: 0.75rem;
   }
 
   .ram-arrow-btn:hover:not(:disabled) {
-    border-color: var(--accent, #38bdf8);
-    color: #fff;
+    border-color: var(--accent);
+    color: var(--heading);
   }
 
   .ram-arrow-btn:disabled {
@@ -503,7 +506,7 @@ const SCATTER_SLOTS = [
   /* Main DRAM Stage */
   .ram-stage {
     padding: 1.35rem 1.25rem;
-    background: #070c15;
+    background: var(--bg-inset);
     display: flex;
     flex-direction: column;
     gap: 1.1rem;
@@ -525,27 +528,27 @@ const SCATTER_SLOTS = [
   }
 
   .ram-stage-title {
-    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-family: var(--font-display);
     font-size: 0.92rem;
     font-weight: 700;
-    color: var(--heading, #f8fafc);
+    color: var(--heading);
   }
 
   .ram-stage-range {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.72rem;
-    color: var(--muted, #64748b);
+    color: var(--muted);
   }
 
   .ram-mmu-pill {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     font-weight: 600;
     padding: 0.24rem 0.6rem;
     border-radius: 999px;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: var(--accent, #38bdf8);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
   }
 
   /* 3 DRAM Zones Grid */
@@ -564,8 +567,8 @@ const SCATTER_SLOTS = [
     gap: 0.85rem;
     padding: 1.1rem 1.15rem;
     border-radius: 10px;
-    background: rgba(15, 23, 42, 0.55);
-    border: 1px solid var(--border, #1e293b);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
     min-width: 0;
     transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
   }
@@ -585,26 +588,26 @@ const SCATTER_SLOTS = [
   }
 
   .ram-addr {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.66rem;
-    color: var(--accent, #38bdf8);
+    color: var(--accent);
   }
 
   .ram-name {
-    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-family: var(--font-display);
     font-size: 0.84rem;
     font-weight: 650;
-    color: var(--heading, #f8fafc);
+    color: var(--heading);
   }
 
   .ram-tag {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.64rem;
     font-weight: 600;
     padding: 0.15rem 0.48rem;
     border-radius: 5px;
-    background: rgba(148, 163, 184, 0.14);
-    color: var(--fg, #cbd5e1);
+    background: var(--surface);
+    color: var(--fg);
     white-space: nowrap;
   }
 
@@ -612,7 +615,7 @@ const SCATTER_SLOTS = [
     margin: 0;
     font-size: 0.74rem;
     line-height: 1.45;
-    color: var(--muted, #94a3b8);
+    color: var(--muted);
   }
 
   /* 4 KB Physical Page Grid inside Zone A */
@@ -628,60 +631,60 @@ const SCATTER_SLOTS = [
     justify-content: center;
     height: 30px;
     border-radius: 5px;
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.64rem;
     font-weight: 600;
-    background: #090f1a;
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    color: var(--muted, #64748b);
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    color: var(--muted);
     transition: all 0.25s ease;
   }
 
   /* Mode 0: Naive kloader — userland pages are just OS pages */
   .ram-stage[data-mode='0'] .ram-page.is-chunk {
-    color: var(--muted, #64748b);
+    color: var(--muted);
   }
 
   /* Mode 1: Unpinned file cache — some chunks evicted! */
   .ram-stage[data-mode='1'] .ram-page.is-chunk {
-    border-color: rgba(56, 189, 248, 0.45);
-    background: rgba(56, 189, 248, 0.1);
-    color: #bae6fd;
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .ram-stage[data-mode='1'] .ram-page.is-chunk.is-evictable {
-    border-color: rgba(239, 68, 68, 0.55);
+    border-color: var(--danger);
     border-style: dashed;
-    background: rgba(239, 68, 68, 0.12);
-    color: #fca5a5;
+    background: var(--danger-soft);
+    color: var(--danger);
     text-decoration: line-through;
   }
 
   /* Mode 2 & 3: pin + mlock — all 1,200 chunks locked in RAM */
   .ram-stage[data-mode='2'] .ram-page.is-chunk,
   .ram-stage[data-mode='3'] .ram-page.is-chunk {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.16);
-    color: #e0f2fe;
-    box-shadow: 0 0 10px -3px rgba(56, 189, 248, 0.4);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--heading);
+    box-shadow: 0 0 10px -3px var(--accent-border);
   }
 
   /* Mode 4: Booted Linux 6.12 — unified clean green RAM */
   .ram-stage[data-mode='4'] .ram-zone-user {
-    border-color: #10b981;
-    background: rgba(16, 185, 129, 0.08);
+    border-color: var(--success);
+    background: var(--success-soft);
   }
   .ram-stage[data-mode='4'] .ram-page {
-    border-color: rgba(16, 185, 129, 0.45);
-    background: rgba(16, 185, 129, 0.14);
-    color: #a7f3d0;
+    border-color: var(--success);
+    background: var(--success-soft);
+    color: var(--success);
   }
 
   /* Zone B: 0x9f000000 Gap Meter & Page Tables */
   .ram-gap-meter {
     height: 36px;
     border-radius: 6px;
-    background: #090f1a;
-    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
     overflow: hidden;
     display: flex;
     align-items: stretch;
@@ -691,7 +694,7 @@ const SCATTER_SLOTS = [
     display: flex;
     align-items: center;
     padding: 0 0.65rem;
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.66rem;
     font-weight: 600;
     width: 100%;
@@ -700,13 +703,13 @@ const SCATTER_SLOTS = [
 
   /* Mode 0: Overflowing 100% red bar */
   .ram-stage[data-mode='0'] .ram-zone-gap {
-    border-color: #ef4444;
-    background: rgba(239, 68, 68, 0.08);
+    border-color: var(--danger);
+    background: var(--danger-soft);
   }
   .ram-stage[data-mode='0'] .ram-gap-fill {
     width: 100%;
-    background: rgba(239, 68, 68, 0.28);
-    color: #fecaca;
+    background: var(--danger-soft);
+    color: var(--danger);
   }
 
   /* Modes 1, 2, 3: Tiny 1,168 B stage1 stub */
@@ -714,30 +717,30 @@ const SCATTER_SLOTS = [
   .ram-stage[data-mode='2'] .ram-gap-fill,
   .ram-stage[data-mode='3'] .ram-gap-fill {
     width: 58%;
-    background: rgba(56, 189, 248, 0.22);
-    border-right: 2px solid #38bdf8;
-    color: #e0f2fe;
+    background: var(--accent-soft);
+    border-right: 2px solid var(--accent);
+    color: var(--heading);
   }
 
   .ram-stage[data-mode='4'] .ram-gap-fill {
     width: 100%;
-    background: rgba(16, 185, 129, 0.18);
-    color: #a7f3d0;
+    background: var(--success-soft);
+    color: var(--success);
   }
 
   .ram-ptables {
     padding: 0.55rem 0.7rem;
     border-radius: 6px;
-    background: #090f1a;
-    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     gap: 0.22rem;
   }
 
   .ram-stage[data-mode='0'] .ram-ptables {
-    border-color: #ef4444;
-    background: rgba(239, 68, 68, 0.16);
+    border-color: var(--danger);
+    background: var(--danger-soft);
   }
 
   .ram-ptables-row {
@@ -749,20 +752,20 @@ const SCATTER_SLOTS = [
   }
 
   .ram-ptables-name {
-    font-family: var(--font-display, 'Space Grotesk', sans-serif);
+    font-family: var(--font-display);
     font-size: 0.75rem;
     font-weight: 650;
-    color: var(--heading, #f8fafc);
+    color: var(--heading);
   }
 
   .ram-ptables-status {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.65rem;
-    color: var(--muted, #94a3b8);
+    color: var(--muted);
   }
 
   .ram-stage[data-mode='0'] .ram-ptables-status {
-    color: #fca5a5;
+    color: var(--danger);
     font-weight: 600;
   }
 
@@ -773,34 +776,34 @@ const SCATTER_SLOTS = [
     gap: 0.3rem;
     padding: 0.5rem;
     border-radius: 6px;
-    background: #090f1a;
-    border: 1px dashed rgba(148, 163, 184, 0.25);
+    background: var(--bg-inset);
+    border: 1px dashed var(--border);
     opacity: 0.45;
     transition: all 0.25s ease;
   }
 
   .ram-stage[data-mode='3'] .ram-zone-fb {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.08);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
 
   .ram-stage[data-mode='3'] .ram-reassembly-bar,
   .ram-stage[data-mode='4'] .ram-reassembly-bar {
     opacity: 1;
     border-style: solid;
-    border-color: rgba(52, 211, 153, 0.5);
-    background: rgba(16, 185, 129, 0.1);
+    border-color: var(--success);
+    background: var(--success-soft);
   }
 
   .ram-reassembly-chip {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.63rem;
     font-weight: 600;
     padding: 0.18rem 0.4rem;
     border-radius: 4px;
-    background: rgba(15, 23, 42, 0.85);
-    color: #34d399;
-    border: 1px solid rgba(52, 211, 153, 0.35);
+    background: var(--bg-inset);
+    color: var(--success);
+    border: 1px solid var(--success);
   }
 
   /* Bottom Status Bar */
@@ -809,54 +812,51 @@ const SCATTER_SLOTS = [
     align-items: center;
     gap: 0.85rem;
     padding: 0.9rem 1.2rem;
-    background: var(--surface-2, #0f172a);
-    border-top: 1px solid var(--border, #1e293b);
+    background: var(--surface-2);
+    border-top: 1px solid var(--border);
   }
 
   .ram-status-badge {
-    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     font-weight: 700;
     padding: 0.26rem 0.6rem;
     border-radius: 6px;
-    background: rgba(56, 189, 248, 0.15);
-    color: var(--accent, #38bdf8);
-    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .ram-status[data-tone='bypass'] .ram-status-badge {
-    background: rgba(16, 185, 129, 0.18);
-    color: #34d399;
-    border-color: rgba(16, 185, 129, 0.45);
+    background: var(--success-soft);
+    color: var(--success);
+    border-color: var(--success);
   }
 
   .ram-status[data-tone='warn'] .ram-status-badge {
-    background: rgba(245, 158, 11, 0.18);
-    color: #fbbf24;
-    border-color: rgba(245, 158, 11, 0.45);
+    background: var(--warning-soft);
+    color: var(--warning);
+    border-color: var(--warning);
   }
 
   .ram-status[data-tone='fail'] .ram-status-badge {
-    background: rgba(239, 68, 68, 0.2);
-    color: #f87171;
-    border-color: rgba(239, 68, 68, 0.5);
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: var(--danger);
   }
 
   .ram-status-text {
     margin: 0;
     font-size: 0.85rem;
     line-height: 1.5;
-    color: var(--fg, #cbd5e1);
+    color: var(--fg);
   }
 
   .ram-caption {
     max-width: 700px;
-    margin: 0.55rem auto 0;
-    text-align: center;
-    font-size: 0.8rem;
-    color: var(--muted, #94a3b8);
+    margin: 0.6rem auto 0;
   }
 
   @media (max-width: 900px) {
