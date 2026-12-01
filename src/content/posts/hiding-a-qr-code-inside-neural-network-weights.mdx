@@ -1,0 +1,91 @@
+---
+title: "Hiding a QR Code Inside a Neural Network's Weights Without Hurting Accuracy"
+date: 2026-11-30T14:30:00.000Z
+slug: "hiding-a-qr-code-inside-neural-network-weights"
+excerpt: "I built a 3,663-parameter CNN on MNIST whose 37×37 dense layer is a working, scannable QR code pointing to my website, trained from scratch in Swift and Metal."
+tags: ["Machine Learning", "Swift", "Math", "Programming"]
+featureImage: "/blog/assets/images/2026/11/neural-network.png"
+draft: false
+---
+import QuirkNetPlayground from '../../components/QuirkNetPlayground.astro';
+import QuirkNetParamExplorer from '../../components/QuirkNetParamExplorer.astro';
+import QuirkNetRobustness from '../../components/QuirkNetRobustness.astro';
+
+I built a tiny 3,663-parameter CNN classifier on the MNIST dataset to recognize handwritten digits and reached 97.25% accuracy. Engineers were already hitting 99+% when I was in middle school, so there is nothing exciting about the accuracy here. What got me curious was hiding useful data inside the model's weights. Image steganography used to be very popular two decades ago, and I always loved seeing how engineers hid one image inside another. Inspired by that, I wanted to see if I could embed a working, scannable QR code pointing to my website inside a small CNN without hurting its accuracy.
+
+Because model weights are just numbers, cheating is easy. You can just add an unused layer that never touches the output, or include the data into the model file's metadata. Anyone who inspects the computation graph would spot the trick in ten seconds and call it fake. So I set a strict rule for this experiment, no dead layers and no metadata. The QR code had to live inside active weights that the network multiplies through on every prediction, so removing those weights would break the classifier.
+
+Before we get into the math, try it yourself. Draw a digit on the left to see the model's prediction, and watch every activation flow through all six layers in the graph below. The carrier weights are plotted as a 37×37 matrix on the right. Point your phone camera at it and it opens `codetiger.in`. You can also switch to **Active** to watch the QR weights fire as you draw.
+
+<QuirkNetPlayground />
+
+## Splitting a weight into sign and magnitude
+
+Every scalar weight has two independent pieces of information, **sign** (`+` or `-`) and **magnitude** (`|w|`). I locked the signs of one dense layer to match a QR code (`+` for white modules, `-` for dark modules), and let gradient descent tune the magnitudes along with the rest of the network around them.
+
+The Version 3 QR code is 29×29 modules and scanners also require a 4-module white quiet zone on all four sides (`29 + 4 + 4 = 37`), which is a 37×37 square grid of signs.
+
+The trainer itself knows nothing about QR codes. It reads a plain text file (`signs.txt`) containing any square grid of `+` and `-` characters, builds a matching $N \times N$ layer, and trains around it. Swap `signs.txt` for a logo, pixel art, or a different QR code and the exact same trainer works.
+
+## Just big enough to work
+
+I wanted the network small enough that every parameter counts, while leaving enough room in the surrounding layers to adapt around 1,369 locked signs. The whole CNN comes out to 3,663 parameters:
+
+| Layer | Shape | Parameters | Role |
+|:---|:---|---:|:---|
+| `conv1` + ReLU + 2×2 max-pool | 8 × 1 × 3 × 3 (+8 bias) | 80 | Basic edges on 28×28 input |
+| `conv2` + ReLU + 2×2 max-pool | 16 × 8 × 3 × 3 (+16 bias) | 1,168 | Strokes and curves on 14×14 |
+| `conv3` + ReLU + global avg pool | 37 × 16 × 1 × 1 (+37 bias) | 629 | Projects 7×7 features into 37 numbers |
+| **`carrier` + ReLU** | **37 × 37 (+37 bias)** | **1,406** | **The scannable QR code (1,369 locked signs)** |
+| `head` (linear) | 37 × 10 (+10 bias) | 380 | Final votes for digits 0 to 9 |
+
+Using a 1×1 convolution into 37 channels followed by global average pooling avoids a huge flattened vector. It hands the carrier layer a 37-element feature vector `g`, which multiplies through the 37×37 QR matrix `W` to produce 37 activations `z`. The remaining 2,294 parameters outside `carrier_w` adjust around those fixed signs during training.
+
+## Making the signs unbreakable (even in int8)
+
+My first thought was to add a penalty to the loss function whenever a weight had the wrong sign. That fails in practice because a few weights still flip, since a penalty gives no guarantee that the signs hold. Taking `abs(q)` fixes the sign, but creates a bug. When the optimizer wants the opposite sign, it shrinks that weight down toward `0.0`. In `float32`, `-0.00001` is still negative. Quantizing the model to `int8` rounds it straight to `0`, breaking the QR code.
+
+The trick is in smooth parameterization for the carrier layer.
+
+<div align="center">
+$$W = (1 - \alpha) \cdot q + \alpha \cdot S \odot \sqrt{q^2 + f^2}$$
+</div>
+
+Here:
+* $S \in \{+1, -1\}^{37 \times 37}$ is the target sign matrix from `signs.txt`.
+* $q$ is the unconstrained parameter that Adam updates.
+* $f = 0.02$ is a magnitude floor.
+* $\alpha \in \{0, 1\}$ switches between free training and locked training.
+
+When $\alpha = 1$, $\sqrt{q^2 + f^2}$ is smooth, differentiable everywhere, and always at least $0.02$. No weight can cross zero or drift into the `int8` rounding dead zone. Drag the floor slider below down toward `0` to see how many weights in the real model would round to `0` under symmetric 8-bit quantization.
+
+<QuirkNetParamExplorer />
+
+Training runs in two stages:
+
+1. **Free training (12 epochs, $\alpha = 0$):** Train the whole network with no sign constraints so the convolutional filters learn useful digit features first.
+2. **Projection and locked fine-tuning (30 epochs, $\alpha = 1$):** Project the carrier onto the target signs (`q ← S ⊙ |q|`), reset Adam's momentum buffers for `carrier_w`, and fine-tune with a cosine learning rate schedule.
+
+Right after the sign projection, test accuracy drops because half the carrier weights just flipped polarity. Within a few epochs of locked training, the network recovers completely and finishes at **97.25%** on the 10,000-image MNIST test set (higher than the free checkpoint) with **0 sign errors** across all 1,369 carrier weights.
+
+## What survives and what breaks
+
+As the QR code hides in the signs rather than the least-significant bits of the floats, any compression step that preserves signs keeps the code intact. Operations that rearrange the matrix destroy it.
+
+I built a `quirknet robust` check into the CLI to test five transformations on the shipped weights. Click through them below to watch the real 37×37 matrix react.
+
+<QuirkNetRobustness />
+
+In the last tab, permuting the rows and columns of `carrier_w` (and applying the matching permutation to `conv3` and `head`) produces the exact same classifier output, while the QR code breaks and looks like noisy weights.
+
+## Training stack
+
+I wrote the trainer in Swift using Apple's `MetalPerformanceShadersGraph` (`MPSGraph`) so it runs directly on Apple Silicon GPUs with no Python or PyTorch setup. Building the computation graph and Adam loop by hand for a 5-layer network took a few hundred lines of Swift (`Trainer.swift`), and training all 42 epochs takes only a few seconds on a Mac.
+
+Visualizing the weights gave me a surprise. With a normal rainbow or diverging colormap, my phone camera refused to scan the QR code because scanners look at brightness contrast, not colour. So I split an Inferno palette in two (`Web/viz.js`): dark black-to-purple (`0.00` to `0.35`) for negative weights and bright orange-to-yellow (`0.85` to `1.00`) for positive weights. You still see the weight magnitudes, and phone cameras scan it reliably.
+
+## What I took away
+
+What stood out to me from this experiment is how much slack sits inside even a tiny network. Still, it has obvious limits. Anyone who plots the carrier weights spots the QR code right away, so this is a visual trick rather than covert steganography. Permuting the carrier rows and columns (and matching `conv3` and `head`) wipes out the image while keeping the classifier identical. And MNIST is forgiving: 2,294 free parameters around the carrier layer have plenty of room to route around 1,369 locked signs.
+
+If you want to play with the full layer-by-layer visualizer, the [live demo](https://codetiger.github.io/QuirkNet/) is up on GitHub Pages, and the entire Swift + JS codebase is on [GitHub](https://github.com/codetiger/QuirkNet). Replace `signs.txt` with your own square pixel art or QR code, run `swift run -c release quirknet train`, and see what your weights look like.

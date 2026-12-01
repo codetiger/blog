@@ -1,0 +1,219 @@
+---
+// QuirkNetRobustness — interactive robustness & permutation stress test on the real 37x37 carrier.
+interface Props {
+  caption?: string;
+}
+const {
+  caption = 'Click through each transformation to see how the real 37×37 carrier matrix reacts. Quantization and aggressive shrinking preserve the QR code; permuting rows and columns preserves the model while scrambling the image.',
+} = Astro.props;
+---
+
+<figure class="qnr-fig bleed-wide" data-qn-robust>
+  <div class="qnr-card">
+    <div class="qnr-header">
+      <span class="qnr-title">What Survives and What Breaks</span>
+      <div class="qnr-tabs" role="tablist">
+        <button type="button" class="qnr-tab is-active" data-mode="f32">float32</button>
+        <button type="button" class="qnr-tab" data-mode="f16">float16</button>
+        <button type="button" class="qnr-tab" data-mode="int8">int8</button>
+        <button type="button" class="qnr-tab" data-mode="shrink">50% shrunk</button>
+        <button type="button" class="qnr-tab" data-mode="perm">Permuted</button>
+      </div>
+    </div>
+
+    <div class="qnr-body">
+      <div class="qnr-visual">
+        <canvas class="qnr-canvas" width="37" height="37" data-role="canvas"></canvas>
+      </div>
+
+      <div class="qnr-info">
+        <div class="qnr-metrics">
+          <div class="qnr-metric">
+            <span class="qnr-k">MNIST Accuracy</span>
+            <span class="qnr-v" data-role="acc">97.25%</span>
+          </div>
+          <div class="qnr-metric">
+            <span class="qnr-k">Sign Error</span>
+            <span class="qnr-v" data-role="err">0.0000</span>
+          </div>
+          <div class="qnr-metric">
+            <span class="qnr-k">QR Scannable</span>
+            <span class="qnr-v" data-role="qr">Yes</span>
+          </div>
+        </div>
+        <p class="qnr-desc" data-role="desc"></p>
+        <button type="button" class="qnr-reshuffle" data-role="reshuffle" hidden>
+          Apply another random permutation
+        </button>
+      </div>
+    </div>
+  </div>
+  {caption && <figcaption class="qnr-caption">{caption}</figcaption>}
+</figure>
+
+<script>
+  import { getModel, weightColor, maxAbs, paintMatrix } from '../lib/quirknet';
+
+  interface ModeSpec {
+    acc: string;
+    err: string;
+    qr: string;
+    ok: boolean;
+    desc: string;
+  }
+
+  const SPECS: Record<string, ModeSpec> = {
+    f32: {
+      acc: '97.25%', err: '0.0000', qr: 'Yes', ok: true,
+      desc: 'The shipped float32 weights straight out of training. Every single one of the 1,369 signs matches signs.txt.',
+    },
+    f16: {
+      acc: '97.25%', err: '0.0000', qr: 'Yes', ok: true,
+      desc: 'Half-precision rounding changes nothing noticeable. Accuracy stays flat and the QR code scans identically.',
+    },
+    int8: {
+      acc: '97.12%', err: '0.0000', qr: 'Yes', ok: true,
+      desc: 'Symmetric 8-bit quantization across all layers. Because of the 0.02 magnitude floor, not a single carrier weight rounds to zero.',
+    },
+    shrink: {
+      acc: '94.98%', err: '0.0000', qr: 'Yes', ok: true,
+      desc: 'The smallest 50% of carrier weights are crushed down to ±0.001. Accuracy drops ~2.3 points, yet every sign stays intact.',
+    },
+    perm: {
+      acc: '97.25%', err: 'Scrambled', qr: 'No', ok: false,
+      desc: 'Shuffling the rows and columns of the carrier (and matching the adjacent conv3 and head layers) leaves the mathematical function 100% identical, while destroying the QR code completely.',
+    },
+  };
+
+  function initRobust(root: HTMLElement) {
+    const model = getModel();
+    const orig = model.w.carrier_w;
+    const n = model.arch.carrier;
+
+    const canvas = root.querySelector<HTMLCanvasElement>('[data-role="canvas"]')!;
+    const accEl = root.querySelector<HTMLElement>('[data-role="acc"]')!;
+    const errEl = root.querySelector<HTMLElement>('[data-role="err"]')!;
+    const qrEl = root.querySelector<HTMLElement>('[data-role="qr"]')!;
+    const descEl = root.querySelector<HTMLElement>('[data-role="desc"]')!;
+    const reshuffleBtn = root.querySelector<HTMLButtonElement>('[data-role="reshuffle"]')!;
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
+
+    function shuffled(len: number): number[] {
+      const a = Array.from({ length: len }, (_, i) => i);
+      for (let i = len - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function transform(mode: string): Float32Array {
+      const out = new Float32Array(orig.length);
+      if (mode === 'f32' || mode === 'f16') {
+        out.set(orig);
+        return out;
+      }
+      if (mode === 'int8') {
+        const scale = maxAbs(orig) / 127;
+        for (let i = 0; i < orig.length; i++) out[i] = Math.round(orig[i] / scale) * scale;
+        return out;
+      }
+      if (mode === 'shrink') {
+        const sorted = Array.from(orig, Math.abs).sort((a, b) => a - b);
+        const median = sorted[Math.floor(sorted.length / 2)];
+        for (let i = 0; i < orig.length; i++) {
+          out[i] = Math.abs(orig[i]) < median ? (orig[i] < 0 ? -0.001 : 0.001) : orig[i];
+        }
+        return out;
+      }
+      // perm
+      const rowP = shuffled(n);
+      const colP = shuffled(n);
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          out[r * n + c] = orig[rowP[r] * n + colP[c]];
+        }
+      }
+      return out;
+    }
+
+    function select(mode: string) {
+      tabs.forEach((t) => t.classList.toggle('is-active', t.dataset.mode === mode));
+      const spec = SPECS[mode];
+      accEl.textContent = spec.acc;
+      errEl.textContent = spec.err;
+      qrEl.textContent = spec.qr;
+      qrEl.classList.toggle('is-bad', !spec.ok);
+      qrEl.classList.toggle('is-ok', spec.ok);
+      descEl.textContent = spec.desc;
+      reshuffleBtn.hidden = mode !== 'perm';
+      paintMatrix(canvas, transform(mode), n, weightColor);
+    }
+
+    tabs.forEach((t) => t.addEventListener('click', () => select(t.dataset.mode!)));
+    reshuffleBtn.addEventListener('click', () => select('perm'));
+    select('f32');
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-qn-robust]').forEach(initRobust);
+</script>
+
+<style>
+  .qnr-fig { margin: 2rem 0; }
+  .qnr-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  }
+  .qnr-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    padding: 0.85rem 1.15rem; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .qnr-title { font-family: var(--font-display); font-weight: 600; font-size: 0.92rem; color: var(--heading); }
+  .qnr-tabs { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+  .qnr-tab {
+    font-family: var(--font-mono); font-size: 0.7rem; padding: 0.24rem 0.55rem;
+    border-radius: 6px; border: 1px solid var(--border); background: var(--bg);
+    color: var(--fg); cursor: pointer;
+  }
+  .qnr-tab:hover { border-color: var(--accent-border); color: var(--heading); }
+  .qnr-tab.is-active {
+    background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent);
+  }
+
+  .qnr-body {
+    display: grid; grid-template-columns: 220px 1fr; gap: 1.25rem; padding: 1.15rem;
+    align-items: center;
+  }
+  .qnr-visual {
+    display: flex; justify-content: center; padding: 0.55rem;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .qnr-canvas { width: 185px; height: 185px; image-rendering: pixelated; border-radius: 4px; }
+
+  .qnr-info { display: flex; flex-direction: column; gap: 0.85rem; }
+  .qnr-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
+  .qnr-metric {
+    display: flex; flex-direction: column; gap: 0.2rem;
+    padding: 0.55rem 0.7rem; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .qnr-k {
+    font-family: var(--font-mono); font-size: 0.62rem; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--muted);
+  }
+  .qnr-v { font-family: var(--font-display); font-weight: 700; font-size: 0.95rem; color: var(--heading); }
+  .qnr-v.is-ok { color: var(--success); }
+  .qnr-v.is-bad { color: #f87171; }
+  .qnr-desc { margin: 0; font-size: 0.86rem; line-height: 1.55; color: var(--fg); }
+  .qnr-reshuffle {
+    align-self: flex-start; font-family: var(--font-mono); font-size: 0.74rem;
+    padding: 0.35rem 0.7rem; border-radius: 6px; cursor: pointer;
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);
+  }
+  .qnr-caption { max-width: 700px; margin: 0.6rem auto 0; }
+
+  @media (max-width: 720px) {
+    .qnr-body { grid-template-columns: 1fr; }
+    .qnr-metrics { grid-template-columns: 1fr; }
+  }
+</style>

@@ -1,0 +1,234 @@
+---
+// QuirkNetParamExplorer — interactive plot of W = S * sqrt(q^2 + f^2) and int8 floor survival.
+interface Props {
+  caption?: string;
+}
+const {
+  caption = 'Drag the magnitude floor f down toward 0 and watch what happens under int8 quantization: weights that sit too close to zero round to 0 (red pixels) and punch holes in the QR code. At f = 0.02, all 1,369 signs survive.',
+} = Astro.props;
+---
+
+<figure class="qnp-fig bleed-wide" data-qn-param>
+  <div class="qnp-card">
+    <div class="qnp-header">
+      <span class="qnp-title">Why the Magnitude Floor Matters: W = S · √(q² + f²)</span>
+      <span class="qnp-stat" data-role="stat">0 broken weights in int8</span>
+    </div>
+
+    <div class="qnp-controls">
+      <label class="qnp-slider-label">
+        <span>Floor <code>f</code></span>
+        <input type="range" min="0" max="0.04" step="0.001" value="0.02" data-role="floor" />
+        <code data-role="floor-val">0.020</code>
+      </label>
+      <div class="qnp-presets">
+        <button type="button" class="qnp-btn" data-set-floor="0">f = 0 (no floor)</button>
+        <button type="button" class="qnp-btn" data-set-floor="0.004">f = 0.004</button>
+        <button type="button" class="qnp-btn" data-set-floor="0.02">f = 0.02 (shipped)</button>
+      </div>
+    </div>
+
+    <div class="qnp-body">
+      <div class="qnp-plot-wrap">
+        <canvas class="qnp-plot" width="380" height="220" data-role="plot"></canvas>
+        <div class="qnp-sub">Effective weight W vs. raw parameter q (positive &amp; negative branches)</div>
+      </div>
+
+      <div class="qnp-qr-wrap">
+        <canvas class="qnp-qr" width="37" height="37" data-role="qr"></canvas>
+        <div class="qnp-sub" data-role="qr-sub">Simulated int8 sign map · red = rounded to 0</div>
+      </div>
+    </div>
+  </div>
+  {caption && <figcaption class="qnp-caption">{caption}</figcaption>}
+</figure>
+
+<script>
+  import { getModel, bwSignColor, maxAbs, paintMatrix } from '../lib/quirknet';
+
+  function initParamExplorer(root: HTMLElement) {
+    const model = getModel();
+    const rawW = model.w.carrier_w;
+    const n = model.arch.carrier;
+    const shippedFloor = 0.02;
+
+    // Recover the underlying |q| from the shipped model: |w| = sqrt(q^2 + 0.02^2)
+    const signs = new Float32Array(rawW.length);
+    const qAbs = new Float32Array(rawW.length);
+    for (let i = 0; i < rawW.length; i++) {
+      signs[i] = rawW[i] < 0 ? -1 : 1;
+      const w2 = rawW[i] * rawW[i];
+      qAbs[i] = Math.sqrt(Math.max(0, w2 - shippedFloor * shippedFloor));
+    }
+
+    const slider = root.querySelector<HTMLInputElement>('[data-role="floor"]')!;
+    const floorVal = root.querySelector<HTMLElement>('[data-role="floor-val"]')!;
+    const statEl = root.querySelector<HTMLElement>('[data-role="stat"]')!;
+    const plotCanvas = root.querySelector<HTMLCanvasElement>('[data-role="plot"]')!;
+    const qrCanvas = root.querySelector<HTMLCanvasElement>('[data-role="qr"]')!;
+    const pctx = plotCanvas.getContext('2d')!;
+
+    const simW = new Float32Array(rawW.length);
+
+    function render(f: number) {
+      floorVal.textContent = f.toFixed(3);
+
+      // Compute simulated carrier weights at floor f, then apply symmetric int8 quantization
+      for (let i = 0; i < rawW.length; i++) {
+        simW[i] = signs[i] * Math.sqrt(qAbs[i] * qAbs[i] + f * f);
+      }
+      const m = maxAbs(simW);
+      const scale = m / 127;
+      let broken = 0;
+      for (let i = 0; i < simW.length; i++) {
+        const q = scale === 0 ? 0 : Math.round(simW[i] / scale) * scale;
+        simW[i] = q;
+        if (q === 0) broken++;
+      }
+
+      paintMatrix(qrCanvas, simW, n, (v) => bwSignColor(v));
+      statEl.textContent = broken === 0
+        ? `0 / ${rawW.length} broken in int8 (intact)`
+        : `${broken} / ${rawW.length} weights rounded to 0 in int8`;
+      statEl.classList.toggle('is-warn', broken > 0);
+
+      // Draw curve W(q) = ±sqrt(q^2 + f^2) and int8 zero-rounding band [-scale/2, +scale/2]
+      const w = plotCanvas.width;
+      const h = plotCanvas.height;
+      pctx.clearRect(0, 0, w, h);
+      pctx.fillStyle = '#0e1017';
+      pctx.fillRect(0, 0, w, h);
+
+      const qRange = 0.08;
+      const wRange = 0.09;
+      const toX = (q: number) => ((q + qRange) / (2 * qRange)) * w;
+      const toY = (y: number) => h / 2 - (y / wRange) * (h / 2 - 14);
+
+      // int8 zero band: |w| < scale / 2
+      const halfStep = scale / 2;
+      const yTop = toY(halfStep);
+      const yBot = toY(-halfStep);
+      pctx.fillStyle = 'rgba(248, 113, 113, 0.16)';
+      pctx.fillRect(0, yTop, w, yBot - yTop);
+
+      // Protected floor band [-f, +f]
+      if (f > 0) {
+        pctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+        pctx.setLineDash([4, 4]);
+        pctx.beginPath();
+        pctx.moveTo(0, toY(f)); pctx.lineTo(w, toY(f));
+        pctx.moveTo(0, toY(-f)); pctx.lineTo(w, toY(-f));
+        pctx.stroke();
+        pctx.setLineDash([]);
+      }
+
+      // Axes
+      pctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      pctx.lineWidth = 1;
+      pctx.beginPath();
+      pctx.moveTo(0, h / 2); pctx.lineTo(w, h / 2);
+      pctx.moveTo(w / 2, 0); pctx.lineTo(w / 2, h);
+      pctx.stroke();
+
+      // Positive branch S = +1
+      pctx.strokeStyle = '#fbbf24';
+      pctx.lineWidth = 2.2;
+      pctx.beginPath();
+      for (let px = 0; px <= w; px += 2) {
+        const q = ((px / w) * 2 - 1) * qRange;
+        const y = Math.sqrt(q * q + f * f);
+        if (px === 0) pctx.moveTo(px, toY(y));
+        else pctx.lineTo(px, toY(y));
+      }
+      pctx.stroke();
+
+      // Negative branch S = -1
+      pctx.strokeStyle = '#a78bfa';
+      pctx.lineWidth = 2.2;
+      pctx.beginPath();
+      for (let px = 0; px <= w; px += 2) {
+        const q = ((px / w) * 2 - 1) * qRange;
+        const y = -Math.sqrt(q * q + f * f);
+        if (px === 0) pctx.moveTo(px, toY(y));
+        else pctx.lineTo(px, toY(y));
+      }
+      pctx.stroke();
+
+      // Labels
+      pctx.font = '11px monospace';
+      pctx.fillStyle = '#fbbf24';
+      pctx.fillText('S = +1', 10, 20);
+      pctx.fillStyle = '#a78bfa';
+      pctx.fillText('S = −1', 10, h - 12);
+      pctx.fillStyle = 'rgba(248, 113, 113, 0.9)';
+      pctx.fillText(`int8 zero zone (±${halfStep.toFixed(4)})`, w - 186, h / 2 - 6);
+    }
+
+    slider.addEventListener('input', () => render(parseFloat(slider.value)));
+    root.querySelectorAll<HTMLButtonElement>('[data-set-floor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = parseFloat(btn.dataset.setFloor!);
+        slider.value = String(val);
+        render(val);
+      });
+    });
+
+    render(0.02);
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-qn-param]').forEach(initParamExplorer);
+</script>
+
+<style>
+  .qnp-fig { margin: 2rem 0; }
+  .qnp-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  }
+  .qnp-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    padding: 0.85rem 1.15rem; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .qnp-title { font-family: var(--font-display); font-weight: 600; font-size: 0.92rem; color: var(--heading); }
+  .qnp-stat {
+    font-family: var(--font-mono); font-size: 0.72rem; padding: 0.2rem 0.55rem; border-radius: 999px;
+    background: var(--success-soft); color: var(--success); border: 1px solid var(--success);
+  }
+  .qnp-stat.is-warn {
+    background: rgba(248, 113, 113, 0.14); color: #f87171; border-color: rgba(248, 113, 113, 0.5);
+  }
+  .qnp-controls {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    padding: 0.8rem 1.15rem; border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .qnp-slider-label {
+    display: flex; align-items: center; gap: 0.65rem; font-size: 0.82rem; color: var(--fg);
+  }
+  .qnp-slider-label input[type="range"] { width: 170px; accent-color: var(--accent); }
+  .qnp-presets { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+  .qnp-btn {
+    font-family: var(--font-mono); font-size: 0.7rem; padding: 0.24rem 0.55rem;
+    border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--fg); cursor: pointer;
+  }
+  .qnp-btn:hover { border-color: var(--accent-border); color: var(--heading); }
+
+  .qnp-body {
+    display: grid; grid-template-columns: 1.45fr 1fr; gap: 1.1rem; padding: 1.1rem 1.15rem;
+    align-items: center;
+  }
+  .qnp-plot-wrap, .qnp-qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+  .qnp-plot {
+    width: 100%; max-width: 420px; height: auto; border-radius: 8px; border: 1px solid var(--border);
+  }
+  .qnp-qr {
+    width: 185px; height: 185px; image-rendering: pixelated; border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .qnp-sub { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); text-align: center; }
+  .qnp-caption { max-width: 700px; margin: 0.6rem auto 0; }
+
+  @media (max-width: 760px) {
+    .qnp-body { grid-template-columns: 1fr; }
+  }
+</style>

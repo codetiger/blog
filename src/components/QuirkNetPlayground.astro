@@ -1,0 +1,831 @@
+---
+// QuirkNetPlayground — interactive digit classifier + live scannable 37x37 carrier weight matrix
+// + full 6-layer node-link network graph (ported from QuirkNet/Web/network.js).
+interface Props {
+  caption?: string;
+}
+const {
+  caption = 'Draw a digit on the left, point your phone camera at the 37×37 weight matrix on the right, and trace every activation through all six layers below. Click any digit in the last column to highlight its incoming weights.',
+} = Astro.props;
+---
+
+<figure class="qn-fig bleed-wide" data-qn-playground>
+  <div class="qn-card">
+    <div class="qn-header">
+      <div class="qn-title-group">
+        <span class="qn-title">QuirkNet Live Inference &amp; Carrier Matrix</span>
+        <span class="qn-badge">3,663 params · 97.25% MNIST</span>
+      </div>
+      <a class="qn-ext-link" href="https://codetiger.github.io/QuirkNet/" target="_blank" rel="noopener">
+        Full demo ↗
+      </a>
+    </div>
+
+    <div class="qn-grid">
+      <!-- Left: Drawing Pad + Predictions -->
+      <div class="qn-pane qn-draw-pane">
+        <div class="qn-pane-label">
+          <span>1. Draw a digit (0–9)</span>
+          <div class="qn-btn-row">
+            <button type="button" class="qn-btn" data-action="sample" data-digit="3">3</button>
+            <button type="button" class="qn-btn" data-action="sample" data-digit="7">7</button>
+            <button type="button" class="qn-btn" data-action="sample" data-digit="8">8</button>
+            <button type="button" class="qn-btn" data-action="clear">Clear</button>
+          </div>
+        </div>
+
+        <div class="qn-draw-row">
+          <div class="qn-pad-wrap">
+            <canvas class="qn-pad" width="224" height="224" data-role="pad"></canvas>
+            <div class="qn-pred-pill" data-role="pred">Draw</div>
+          </div>
+
+          <div class="qn-bars" data-role="bars"></div>
+        </div>
+      </div>
+
+      <!-- Right: 37x37 Carrier Matrix -->
+      <div class="qn-pane qn-qr-pane">
+        <div class="qn-pane-label">
+          <span>2. 37×37 Carrier Layer (W)</span>
+          <div class="qn-tabs" role="tablist">
+            <button type="button" class="qn-tab is-active" data-view="inferno">Inferno</button>
+            <button type="button" class="qn-tab" data-view="bw">Signs</button>
+            <button type="button" class="qn-tab" data-view="active">Active</button>
+          </div>
+        </div>
+
+        <div class="qn-qr-stage">
+          <canvas class="qn-qr-canvas" width="37" height="37" data-role="qr"></canvas>
+        </div>
+
+        <div class="qn-qr-meta" data-role="qr-meta">
+          Luminance-split Inferno heatmap · point your phone camera here to scan <code>codetiger.in</code>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom: Full 6-layer node-link network graph -->
+    <div class="qn-net-section">
+      <div class="qn-net-bar">
+        <span class="qn-pane-label">3. How it decided — live activations across all 6 layers</span>
+        <span class="qn-net-legend">
+          <span class="qn-key-raise">● Raises</span>
+          <span class="qn-key-lower">● Lowers</span>
+          <span class="qn-hint-scroll">Swipe →</span>
+        </span>
+      </div>
+
+      <div class="qn-net-scroll">
+        <div class="qn-net" data-role="net" role="img" aria-label="Layer-by-layer node-link diagram of QuirkNet"></div>
+      </div>
+
+      <div class="qn-net-foot">
+        Each node shows its live output for your drawing. Curved lines show the strongest incoming connections pushing the next node <span class="qn-key-raise">up</span> or <span class="qn-key-lower">down</span>. Connections into the QR layer are the QR code's own weights times each feature. Click any digit on the right to inspect its supporting columns.
+      </div>
+    </div>
+  </div>
+  {caption && <figcaption class="qn-caption">{caption}</figcaption>}
+</figure>
+
+<script>
+  import {
+    getModel,
+    normalize,
+    denormalize,
+    trace,
+    weightColor,
+    activityColor,
+    bwSignColor,
+    signedColor,
+    maxAbs,
+    robustMax,
+    paintMatrix,
+    paintRect,
+    PALETTE,
+    type QuirkNetModel,
+    type TraceResult,
+  } from '../lib/quirknet';
+
+  const SAMPLES: Record<string, [number, number][][]> = {
+    '3': [
+      [[0.30, 0.22], [0.55, 0.18], [0.70, 0.28], [0.64, 0.44], [0.46, 0.49], [0.68, 0.56], [0.72, 0.72], [0.56, 0.82], [0.30, 0.78]],
+    ],
+    '7': [
+      [[0.25, 0.22], [0.74, 0.22], [0.62, 0.44], [0.48, 0.66], [0.40, 0.84]],
+    ],
+    '8': [
+      [[0.52, 0.20], [0.34, 0.28], [0.36, 0.43], [0.52, 0.50], [0.68, 0.60], [0.66, 0.78], [0.48, 0.84], [0.32, 0.74], [0.34, 0.58], [0.52, 0.50], [0.66, 0.40], [0.66, 0.26], [0.52, 0.20]],
+    ],
+  };
+
+  // ---------------------------------------------------------------- 6-layer network diagram
+
+  function mean(data: Float32Array, offset: number, count: number): number {
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += data[offset + i];
+    return sum / count;
+  }
+
+  function fmt(v: number): string {
+    if (Math.abs(v) < 0.005) return '0';
+    return Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1);
+  }
+
+  function inkFor([r, g, b]: [number, number, number]): string {
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? '#140b1f' : '#f7f1e6';
+  }
+
+  interface NodePos { x: number; y: number; half: number; }
+
+  function createNetwork(model: QuirkNetModel, root: HTMLElement, onFocusDigit: (d: number | null) => void) {
+    const { arch, w } = model;
+    const n = arch.carrier;
+    const HEAD = 48;
+    const ROW = 15;
+    const MIN_WIDTH = 820;
+    const body = n * ROW;
+    const height = HEAD + body + 18;
+
+    root.style.height = `${height}px`;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'net-lines';
+    root.append(canvas);
+
+    const columns: { title: string; sub: string; count: number; size: number; head?: HTMLElement; nodes: HTMLElement[] }[] = [
+      { title: 'Input', sub: '28 × 28 px', count: 1, size: 78, nodes: [] },
+      { title: 'Edges', sub: `${arch.c1} filters`, count: arch.c1, size: 40, nodes: [] },
+      { title: 'Strokes', sub: `${arch.c2} filters`, count: arch.c2, size: 20, nodes: [] },
+      { title: 'Features', sub: `${arch.c3} avgs`, count: arch.c3, size: 12, nodes: [] },
+      { title: 'QR layer', sub: `${(n * n).toLocaleString()} wts`, count: n, size: 12, nodes: [] },
+      { title: 'Digits', sub: 'the vote', count: arch.classes, size: 32, nodes: [] },
+    ];
+
+    for (const col of columns) {
+      const head = document.createElement('div');
+      head.className = 'net-head';
+      head.innerHTML = `<strong>${col.title}</strong><span>${col.sub}</span>`;
+      root.append(head);
+      col.head = head;
+    }
+
+    function addNode(col: number, cls: string, title: string): HTMLElement {
+      const el = document.createElement('div');
+      el.className = `node ${cls}`;
+      el.title = title;
+      root.append(el);
+      columns[col].nodes.push(el);
+      return el;
+    }
+
+    const inputEl = addNode(0, 'node-map node-input', 'What the model sees, 28 × 28');
+    const inputCanvas = document.createElement('canvas');
+    inputCanvas.className = 'cells';
+    inputEl.append(inputCanvas);
+
+    function makeMapNodes(col: number, count: number, label: string, cls: string) {
+      const out: { el: HTMLElement; map: HTMLCanvasElement; score: HTMLElement; label: string }[] = [];
+      for (let c = 0; c < count; c++) {
+        const el = addNode(col, `node-map ${cls}`, `${label} ${c + 1}`);
+        const map = document.createElement('canvas');
+        map.className = 'cells';
+        const score = document.createElement('span');
+        score.className = 'score';
+        el.append(map, score);
+        out.push({ el, map, score, label: `${label} ${c + 1}` });
+      }
+      return out;
+    }
+    const edges = makeMapNodes(1, arch.c1, 'Edge filter', 'node-edge');
+    const strokes = makeMapNodes(2, arch.c2, 'Stroke filter', 'node-stroke');
+
+    function makePills(col: number, count: number, label: string) {
+      const out: HTMLElement[] = [];
+      for (let i = 0; i < count; i++) out.push(addNode(col, 'node-pill', `${label} ${i + 1}`));
+      return out;
+    }
+    const features = makePills(3, arch.c3, 'Feature');
+    const outputs = makePills(4, n, 'QR layer output');
+
+    const digits: HTMLElement[] = [];
+    for (let d = 0; d < arch.classes; d++) {
+      const el = addNode(5, 'node-digit', `Digit ${d}`);
+      el.dataset.digit = String(d);
+      el.innerHTML = `<span class="disc">${d}</span><span class="score"></span>`;
+      el.addEventListener('click', () => onFocusDigit(d));
+      digits.push(el);
+    }
+
+    let width = 0;
+    const pos: NodePos[][] = columns.map(() => []);
+
+    function layout() {
+      width = Math.max(MIN_WIDTH, root.clientWidth);
+      const xs = [46, 0.19, 0.35, 0.53, 0.77, null].map((f, i) =>
+        i === 0 ? (f as number) : f === null ? width - 82 : Math.round((f as number) * width)
+      );
+      columns.forEach((col, c) => {
+        const x = xs[c];
+        const pitch = body / col.count;
+        col.head!.style.left = `${x}px`;
+        pos[c] = col.nodes.map((el, k) => {
+          const y = HEAD + pitch * (k + 0.5);
+          el.style.left = `${x}px`;
+          el.style.top = `${y}px`;
+          const half = c === 3 || c === 4 ? 19 : col.size / 2;
+          return { x, y, half };
+        });
+      });
+
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
+
+    function drawGroup(
+      ctx: CanvasRenderingContext2D,
+      from: NodePos[],
+      to: NodePos[],
+      strengths: Float32Array,
+      keep: number,
+      keepFor?: (target: number) => number
+    ) {
+      const per = to.length;
+      const chosen: number[] = [];
+      for (let target = 0; target < per; target++) {
+        const k = keepFor ? keepFor(target) : keep;
+        if (k <= 0) continue;
+        const incoming: number[] = [];
+        for (let source = 0; source < from.length; source++) incoming.push(source * per + target);
+        incoming.sort((a, b) => Math.abs(strengths[b]) - Math.abs(strengths[a]));
+        chosen.push(...incoming.slice(0, k));
+      }
+      const max = robustMax(chosen.map((k) => strengths[k]), 0.95);
+      if (!(max > 0)) return;
+      chosen.sort((a, b) => Math.abs(strengths[a]) - Math.abs(strengths[b]));
+      for (const k of chosen) {
+        const s = strengths[k];
+        const a = Math.min(1, Math.abs(s) / max);
+        if (a < 0.04) continue;
+        const p = from[Math.floor(k / per)];
+        const q = to[k % per];
+        const x1 = p.x + p.half;
+        const x2 = q.x - q.half;
+        const mid = (x1 + x2) / 2;
+        const [r, g, b] = s >= 0 ? PALETTE.raise : PALETTE.lower;
+        ctx.strokeStyle = `rgba(${r},${g},${b},${0.12 + 0.78 * a})`;
+        ctx.lineWidth = 0.6 + 2.2 * a;
+        ctx.beginPath();
+        ctx.moveTo(x1, p.y);
+        ctx.bezierCurveTo(mid, p.y, mid, q.y, x2, q.y);
+        ctx.stroke();
+      }
+    }
+
+    function computeStrengths(t: TraceResult, carrierW: Float32Array) {
+      const s1 = new Float32Array(arch.c1);
+      for (let c = 0; c < arch.c1; c++) s1[c] = mean(t.conv1.data, c * 784, 784);
+
+      const p1 = t.pool1;
+      const a1 = p1.side * p1.side;
+      const s2 = new Float32Array(arch.c1 * arch.c2);
+      for (let ic = 0; ic < arch.c1; ic++) {
+        const m = mean(p1.data, ic * a1, a1);
+        for (let oc = 0; oc < arch.c2; oc++) {
+          let k = 0;
+          for (let j = 0; j < 9; j++) k += w.conv2_w[(oc * arch.c1 + ic) * 9 + j];
+          s2[ic * arch.c2 + oc] = m * k;
+        }
+      }
+
+      const p2 = t.pool2;
+      const a2 = p2.side * p2.side;
+      const s3 = new Float32Array(arch.c2 * arch.c3);
+      for (let ic = 0; ic < arch.c2; ic++) {
+        const m = mean(p2.data, ic * a2, a2);
+        for (let oc = 0; oc < arch.c3; oc++) s3[ic * arch.c3 + oc] = m * w.conv3_w[oc * arch.c2 + ic];
+      }
+
+      const s4 = new Float32Array(n * n);
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) s4[j * n + i] = t.g[j] * carrierW[j * n + i];
+      }
+
+      const s5 = new Float32Array(n * arch.classes);
+      for (let i = 0; i < n; i++) {
+        for (let o = 0; o < arch.classes; o++) s5[i * arch.classes + o] = t.z[i] * w.head_w[i * arch.classes + o];
+      }
+      return [s1, s2, s3, s4, s5];
+    }
+
+    let lastTrace: TraceResult | null = null;
+    let lastFocus: number | null = null;
+    let lastCarrierW: Float32Array = w.carrier_w;
+
+    function paintPill(el: HTMLElement, v: number, max: number) {
+      const rgb = activityColor(v, max).map(Math.round) as [number, number, number];
+      el.textContent = fmt(v);
+      el.style.background = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      el.style.color = inkFor(rgb);
+      el.classList.toggle('off', v <= 0);
+    }
+
+    function update(t: TraceResult | null, focus: number | null, carrierW: Float32Array) {
+      lastTrace = t;
+      lastFocus = focus;
+      lastCarrierW = carrierW;
+      if (!width) layout();
+      const ctx = canvas.getContext('2d')!;
+      const dpr = canvas.width / width;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      if (!t) {
+        paintRect(inputCanvas, null, 28, 28, activityColor, 0);
+        for (const e of edges) { paintRect(e.map, null, 28, 28, activityColor, 0); e.score.textContent = ''; }
+        for (const e of strokes) { paintRect(e.map, null, 14, 14, activityColor, 0); e.score.textContent = ''; }
+        for (const el of [...features, ...outputs]) {
+          el.textContent = '';
+          el.style.background = PALETTE.baseCss;
+          el.classList.remove('off');
+        }
+        for (const el of digits) {
+          el.classList.remove('win', 'focus');
+          el.querySelector('.score')!.textContent = '';
+        }
+        return;
+      }
+
+      const denorm = Float32Array.from(t.image, denormalize);
+      paintRect(inputCanvas, denorm, 28, 28, activityColor, 1);
+
+      const c1 = t.conv1;
+      const c1max = maxAbs(c1.data);
+      edges.forEach((e, c) => {
+        paintRect(e.map, c1.data, 28, 28, activityColor, c1max, c * 784);
+        const v = mean(c1.data, c * 784, 784);
+        e.score.textContent = fmt(v);
+        e.el.title = `${e.label}: average output ${fmt(v)}`;
+      });
+
+      const c2 = t.conv2;
+      const a2 = c2.side * c2.side;
+      const c2max = maxAbs(c2.data);
+      strokes.forEach((e, c) => {
+        paintRect(e.map, c2.data, c2.side, c2.side, activityColor, c2max, c * a2);
+        const v = mean(c2.data, c * a2, a2);
+        e.score.textContent = fmt(v);
+        e.el.title = `${e.label}: average output ${fmt(v)}`;
+      });
+
+      const gmax = maxAbs(t.g);
+      features.forEach((el, j) => {
+        paintPill(el, t.g[j], gmax);
+        el.title = `Feature ${j + 1}: ${fmt(t.g[j])}. Feeds row ${j + 1} of the QR code.`;
+      });
+
+      const zmax = maxAbs(t.z);
+      outputs.forEach((el, i) => {
+        paintPill(el, t.z[i], zmax);
+        el.title = t.z[i] > 0
+          ? `QR layer output ${i + 1}: ${fmt(t.z[i])}. Column ${i + 1} of the QR code.`
+          : `QR layer output ${i + 1}: came out negative, switched off.`;
+      });
+
+      const winner = t.probs.indexOf(Math.max(...t.probs));
+      const d = focus ?? winner;
+      digits.forEach((el, k) => {
+        el.classList.toggle('win', k === winner);
+        el.classList.toggle('focus', k === d && k !== winner);
+        const p = t.probs[k];
+        el.querySelector('.score')!.textContent = p >= 0.005 ? `${Math.round(p * 100)}%` : '';
+        el.title = `Digit ${k}: score ${t.logits[k].toFixed(1)}, ${(p * 100).toFixed(1)}%`;
+      });
+
+      const [s1, s2, s3, s4, s5] = computeStrengths(t, carrierW);
+      drawGroup(ctx, pos[0], pos[1], s1, 1);
+      drawGroup(ctx, pos[1], pos[2], s2, 3);
+      drawGroup(ctx, pos[2], pos[3], s3, 3);
+      drawGroup(ctx, pos[3], pos[4], s4, 4);
+      ctx.globalAlpha = 0.25;
+      drawGroup(ctx, pos[4], pos[5], s5, 2, (target) => (target === d ? 0 : 2));
+      ctx.globalAlpha = 1;
+      drawGroup(ctx, pos[4], pos[5], s5, 0, (target) => (target === d ? n : 0));
+    }
+
+    new ResizeObserver(() => {
+      const next = Math.max(MIN_WIDTH, root.clientWidth);
+      if (next === width) return;
+      layout();
+      update(lastTrace, lastFocus, lastCarrierW);
+    }).observe(root);
+
+    layout();
+    return { update };
+  }
+
+  // ---------------------------------------------------------------- playground controller
+
+  function initPlayground(root: HTMLElement) {
+    const model = getModel();
+    const pad = root.querySelector<HTMLCanvasElement>('[data-role="pad"]')!;
+    const qrCanvas = root.querySelector<HTMLCanvasElement>('[data-role="qr"]')!;
+    const barsEl = root.querySelector<HTMLElement>('[data-role="bars"]')!;
+    const predEl = root.querySelector<HTMLElement>('[data-role="pred"]')!;
+    const qrMeta = root.querySelector<HTMLElement>('[data-role="qr-meta"]')!;
+    const netRoot = root.querySelector<HTMLElement>('[data-role="net"]')!;
+    const tabBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-view]'));
+
+    const ctx = pad.getContext('2d')!;
+    const small = document.createElement('canvas');
+    small.width = 28;
+    small.height = 28;
+    const sctx = small.getContext('2d', { willReadFrequently: true })!;
+
+    let view: 'inferno' | 'bw' | 'active' = 'inferno';
+    let drawing = false;
+    let hasInk = false;
+    let lastPos: [number, number] | null = null;
+    let lastTrace: TraceResult | null = null;
+    let focusDigit: number | null = null;
+
+    const zeroW = new Float32Array(model.w.carrier_w.length);
+    const contrib = new Float32Array(model.w.carrier_w.length);
+
+    const network = createNetwork(model, netRoot, (d) => {
+      focusDigit = focusDigit === d ? null : d;
+      syncUI();
+    });
+
+    const barFills: HTMLElement[] = [];
+    const barVals: HTMLElement[] = [];
+    const barRows: HTMLElement[] = [];
+    for (let d = 0; d < 10; d++) {
+      const row = document.createElement('div');
+      row.className = 'qn-bar-row';
+      row.innerHTML =
+        `<span class="qn-bar-d">${d}</span>` +
+        `<div class="qn-bar-track"><div class="qn-bar-fill"></div></div>` +
+        `<span class="qn-bar-v">0%</span>`;
+      row.addEventListener('click', () => {
+        focusDigit = focusDigit === d ? null : d;
+        syncUI();
+      });
+      barsEl.append(row);
+      barRows.push(row);
+      barFills.push(row.querySelector('.qn-bar-fill') as HTMLElement);
+      barVals.push(row.querySelector('.qn-bar-v') as HTMLElement);
+    }
+
+    function clearPad() {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, pad.width, pad.height);
+      hasInk = false;
+      lastTrace = null;
+      focusDigit = null;
+      predEl.textContent = 'Draw';
+      for (let d = 0; d < 10; d++) {
+        barFills[d].style.width = '0%';
+        barVals[d].textContent = '0%';
+        barRows[d].classList.remove('is-top', 'is-focus');
+      }
+      syncUI();
+    }
+
+    function drawStroke(from: [number, number], to: [number, number]) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 17;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(from[0], from[1]);
+      ctx.lineTo(to[0], to[1]);
+      ctx.stroke();
+      hasInk = true;
+    }
+
+    function sampleImage(): Float32Array {
+      const src = ctx.getImageData(0, 0, pad.width, pad.height).data;
+      let minX = pad.width, minY = pad.height, maxX = -1, maxY = -1;
+      for (let y = 0; y < pad.height; y++) {
+        for (let x = 0; x < pad.width; x++) {
+          if (src[(y * pad.width + x) * 4] > 20) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      sctx.fillStyle = '#000000';
+      sctx.fillRect(0, 0, 28, 28);
+      if (maxX >= minX && maxY >= minY) {
+        const bw = maxX - minX + 1;
+        const bh = maxY - minY + 1;
+        const scale = 20 / Math.max(bw, bh);
+        const dw = bw * scale;
+        const dh = bh * scale;
+        sctx.drawImage(pad, minX, minY, bw, bh, (28 - dw) / 2, (28 - dh) / 2, dw, dh);
+      }
+      const d = sctx.getImageData(0, 0, 28, 28).data;
+      const pixels = new Float32Array(784);
+      for (let i = 0; i < 784; i++) pixels[i] = d[i * 4] / 255;
+      return normalize(pixels);
+    }
+
+    function renderQR() {
+      const n = model.arch.carrier;
+      const carrierW = model.w.carrier_w;
+      if (view === 'inferno') {
+        paintMatrix(qrCanvas, carrierW, n, weightColor);
+        qrMeta.innerHTML = 'Luminance-split Inferno heatmap · point your phone camera here to scan <code>codetiger.in</code>';
+      } else if (view === 'bw') {
+        paintMatrix(qrCanvas, carrierW, n, (v) => bwSignColor(v));
+        qrMeta.innerHTML = 'Raw sign matrix (<code>+</code> light, <code>−</code> dark) · 0 sign errors across all 1,369 weights';
+      } else {
+        if (lastTrace) {
+          for (let j = 0; j < n; j++) {
+            const gj = lastTrace.g[j];
+            for (let i = 0; i < n; i++) {
+              contrib[j * n + i] = gj * carrierW[j * n + i];
+            }
+          }
+          paintMatrix(qrCanvas, contrib, n, signedColor, maxAbs(contrib) || 1);
+          qrMeta.textContent = 'Live g[j] · W[j, i] products firing through the QR matrix for your drawing';
+        } else {
+          paintMatrix(qrCanvas, zeroW, n, signedColor, 1);
+          qrMeta.textContent = 'Draw a digit to watch active g[j] · W[j, i] products light up';
+        }
+      }
+    }
+
+    function syncUI() {
+      const carrierW = model.w.carrier_w;
+      if (lastTrace) {
+        let top = 0;
+        for (let d = 1; d < 10; d++) if (lastTrace.probs[d] > lastTrace.probs[top]) top = d;
+        predEl.textContent = `${top} (${Math.round(lastTrace.probs[top] * 100)}%)`;
+        for (let d = 0; d < 10; d++) {
+          const pct = lastTrace.probs[d] * 100;
+          barFills[d].style.width = `${pct.toFixed(1)}%`;
+          barVals[d].textContent = `${Math.round(pct)}%`;
+          barRows[d].classList.toggle('is-top', d === top);
+          barRows[d].classList.toggle('is-focus', d === focusDigit && d !== top);
+        }
+      }
+      renderQR();
+      network.update(lastTrace, focusDigit, carrierW);
+    }
+
+    function runInference() {
+      if (!hasInk) return;
+      const norm = sampleImage();
+      lastTrace = trace(model, norm);
+      syncUI();
+    }
+
+    function loadSample(digit: string) {
+      clearPad();
+      const strokes = SAMPLES[digit];
+      if (!strokes) return;
+      for (const stroke of strokes) {
+        for (let i = 1; i < stroke.length; i++) {
+          drawStroke(
+            [stroke[i - 1][0] * pad.width, stroke[i - 1][1] * pad.height],
+            [stroke[i][0] * pad.width, stroke[i][1] * pad.height]
+          );
+        }
+      }
+      runInference();
+    }
+
+    function getPos(e: PointerEvent): [number, number] {
+      const r = pad.getBoundingClientRect();
+      return [
+        ((e.clientX - r.left) / r.width) * pad.width,
+        ((e.clientY - r.top) / r.height) * pad.height,
+      ];
+    }
+
+    pad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      pad.setPointerCapture(e.pointerId);
+      drawing = true;
+      focusDigit = null;
+      lastPos = getPos(e);
+      drawStroke(lastPos, [lastPos[0] + 0.1, lastPos[1] + 0.1]);
+      runInference();
+    });
+    pad.addEventListener('pointermove', (e) => {
+      if (!drawing || !lastPos) return;
+      const pos = getPos(e);
+      drawStroke(lastPos, pos);
+      lastPos = pos;
+      runInference();
+    });
+    const endDraw = () => { drawing = false; lastPos = null; };
+    pad.addEventListener('pointerup', endDraw);
+    pad.addEventListener('pointercancel', endDraw);
+
+    root.querySelectorAll<HTMLButtonElement>('[data-action="sample"]').forEach((btn) => {
+      btn.addEventListener('click', () => loadSample(btn.dataset.digit!));
+    });
+    root.querySelector<HTMLButtonElement>('[data-action="clear"]')!.addEventListener('click', clearPad);
+
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        view = btn.dataset.view as 'inferno' | 'bw' | 'active';
+        tabBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderQR();
+      });
+    });
+
+    loadSample('3');
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-qn-playground]').forEach(initPlayground);
+</script>
+
+<style>
+  .qn-fig { margin: 2rem 0; }
+  .qn-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .qn-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    padding: 0.85rem 1.15rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .qn-title-group { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; }
+  .qn-title { font-family: var(--font-display); font-weight: 600; font-size: 0.92rem; color: var(--heading); }
+  .qn-badge {
+    font-family: var(--font-mono); font-size: 0.7rem; color: var(--accent);
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+    padding: 0.18rem 0.5rem; border-radius: 999px;
+  }
+  .qn-ext-link { font-family: var(--font-mono); font-size: 0.76rem; color: var(--muted); }
+  .qn-ext-link:hover { color: var(--accent); }
+
+  .qn-grid { display: grid; grid-template-columns: 1.15fr 1fr; }
+  .qn-pane { padding: 1.1rem 1.15rem; display: flex; flex-direction: column; gap: 0.85rem; }
+  .qn-draw-pane { border-right: 1px solid var(--border); }
+
+  .qn-pane-label {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    font-family: var(--font-mono); font-size: 0.72rem; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--muted); flex-wrap: wrap;
+  }
+  .qn-btn-row, .qn-tabs { display: flex; gap: 0.3rem; }
+  .qn-btn, .qn-tab {
+    font-family: var(--font-mono); font-size: 0.7rem; padding: 0.22rem 0.52rem;
+    border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--fg); cursor: pointer;
+  }
+  .qn-btn:hover, .qn-tab:hover { border-color: var(--accent-border); color: var(--heading); }
+  .qn-tab.is-active {
+    background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent);
+  }
+
+  .qn-draw-row { display: grid; grid-template-columns: 196px 1fr; gap: 1rem; align-items: center; }
+  .qn-pad-wrap { position: relative; }
+  .qn-pad {
+    width: 196px; height: 196px; display: block; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: #000; touch-action: none; cursor: crosshair;
+  }
+  .qn-pred-pill {
+    position: absolute; top: 8px; left: 8px;
+    font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700;
+    padding: 0.15rem 0.45rem; border-radius: 5px;
+    background: rgba(16, 16, 22, 0.82); color: var(--accent);
+    border: 1px solid var(--accent-border); pointer-events: none;
+  }
+
+  .qn-bars { display: flex; flex-direction: column; gap: 0.28rem; }
+  .qn-bars :global(.qn-bar-row) {
+    display: grid; grid-template-columns: 14px 1fr 34px; align-items: center; gap: 0.45rem;
+    font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); cursor: pointer;
+  }
+  .qn-bars :global(.qn-bar-row.is-top) { color: var(--heading); font-weight: 700; }
+  .qn-bars :global(.qn-bar-row.is-focus) { color: #b278ff; font-weight: 700; }
+  .qn-bars :global(.qn-bar-track) {
+    height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden;
+  }
+  .qn-bars :global(.qn-bar-fill) {
+    height: 100%; width: 0%; background: var(--border-strong); transition: width 0.08s linear;
+  }
+  .qn-bars :global(.qn-bar-row.is-top .qn-bar-fill) { background: #fcb41e; }
+  .qn-bars :global(.qn-bar-row.is-focus .qn-bar-fill) { background: #b278ff; }
+  .qn-bars :global(.qn-bar-v) { text-align: right; }
+
+  .qn-qr-stage {
+    display: flex; align-items: center; justify-content: center;
+    padding: 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .qn-qr-canvas {
+    width: 222px; height: 222px; image-rendering: pixelated; border-radius: 4px;
+  }
+  .qn-qr-meta { font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+
+  /* ---------------------------------------------------------------- 6-layer network graph */
+
+  .qn-net-section {
+    border-top: 1px solid var(--border);
+    padding: 1rem 1.15rem 1.1rem;
+    background: var(--bg);
+    display: flex; flex-direction: column; gap: 0.75rem;
+  }
+  .qn-net-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;
+  }
+  .qn-net-legend {
+    display: flex; align-items: center; gap: 0.85rem;
+    font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted);
+  }
+  .qn-key-raise { color: #fcb41e; font-weight: 600; }
+  .qn-key-lower { color: #b278ff; font-weight: 600; }
+  .qn-hint-scroll { display: none; color: #fcb41e; }
+
+  .qn-net-scroll {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 0.5rem 0.25rem 0.25rem;
+    border-radius: 8px;
+    background: #140b1f;
+    border: 1px solid var(--border);
+  }
+  .qn-net {
+    position: relative;
+    min-width: 820px;
+  }
+  .qn-net :global(.net-lines) {
+    position: absolute; top: 0; left: 0; pointer-events: none;
+  }
+  .qn-net :global(.net-head) {
+    position: absolute; top: 0; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center;
+    white-space: nowrap; font-size: 11px; color: #9c8fb0;
+  }
+  .qn-net :global(.net-head strong) {
+    font-size: 13px; font-weight: 600; color: #f7f1e6;
+  }
+  .qn-net :global(.node) {
+    position: absolute; z-index: 1; transform: translate(-50%, -50%);
+  }
+  .qn-net :global(.cells) {
+    display: block; image-rendering: pixelated;
+  }
+  .qn-net :global(.node-map canvas) { border-radius: 3px; }
+  .qn-net :global(.node-input canvas) { width: 78px; height: 78px; border-radius: 6px; }
+  .qn-net :global(.node-edge canvas) { width: 40px; height: 40px; }
+  .qn-net :global(.node-stroke canvas) { width: 20px; height: 20px; }
+  .qn-net :global(.node-map .score) {
+    position: absolute; top: calc(100% + 1px); left: 50%; transform: translateX(-50%);
+    font-family: var(--font-mono); font-size: 9px; line-height: 1.1; color: #9c8fb0;
+    font-variant-numeric: tabular-nums;
+  }
+  .qn-net :global(.node-pill) {
+    width: 38px; height: 12px; border-radius: 4px;
+    font-family: var(--font-mono); font-size: 9px; line-height: 12px; font-weight: 600;
+    text-align: center; font-variant-numeric: tabular-nums;
+  }
+  .qn-net :global(.node-pill.off) { opacity: 0.4; }
+  .qn-net :global(.node-digit) { width: 32px; height: 32px; cursor: pointer; }
+  .qn-net :global(.node-digit .disc) {
+    display: grid; place-items: center; width: 100%; height: 100%;
+    border-radius: 50%; border: 1px solid #3c2b52; background: #1e132e;
+    font-weight: 700; font-size: 14px; color: #9c8fb0;
+  }
+  .qn-net :global(.node-digit .score) {
+    position: absolute; left: calc(100% + 7px); top: 50%; transform: translateY(-50%);
+    font-family: var(--font-mono); font-size: 11.5px; color: #9c8fb0;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .qn-net :global(.node-digit.win .disc) {
+    background: #fcb41e; border-color: #fcb41e; color: #140b1f;
+  }
+  .qn-net :global(.node-digit.win .score) { color: #f7f1e6; font-weight: 700; }
+  .qn-net :global(.node-digit.focus .disc) { border-color: #b278ff; color: #b278ff; }
+
+  .qn-net-foot {
+    font-size: 0.78rem; color: var(--muted); line-height: 1.5;
+  }
+  .qn-caption { max-width: 700px; margin: 0.6rem auto 0; }
+
+  @media (max-width: 900px) {
+    .qn-hint-scroll { display: inline; }
+  }
+  @media (max-width: 820px) {
+    .qn-grid { grid-template-columns: 1fr; }
+    .qn-draw-pane { border-right: 0; border-bottom: 1px solid var(--border); }
+    .qn-draw-row { grid-template-columns: 1fr; justify-items: center; }
+    .qn-bars { width: 100%; }
+  }
+</style>
